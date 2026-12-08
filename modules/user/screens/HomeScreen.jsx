@@ -611,7 +611,7 @@ export default function HomeScreen({ navigation }) {
         <View style={styles.featuredSection}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Featured Properties</Text>
-            <TouchableOpacity onPress={() => navigation?.navigate('searchResults')}>
+            <TouchableOpacity onPress={() => navigation?.navigate('allProperties')}>
               <Text style={styles.seeAllButton}>See All</Text>
             </TouchableOpacity>
 

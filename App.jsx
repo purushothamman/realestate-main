@@ -14,6 +14,7 @@ import ProfileScreen from './modules/user/screens/ProfileScreen';
 import EditScreen from './modules/user/screens/EditScreen';
 import PropertyDetailScreen from './modules/property/screens/PropertyDetailScreen';
 import SearchResultsScreen from './modules/property/screens/SearchResultsScreen';
+import AllPropertiesScreen from './modules/property/screens/AllPropertiesScreen';
 import ExploreProperties from './modules/property/screens/ExploreProperties';
 import BuilderDashboard from './modules/builder/screens/BuilderDashboard';
 import BuilderRequestListScreen from './modules/builder/screens/BuilderRequestListScreen';
@@ -597,6 +598,15 @@ export default function App() {
           <SearchResultsScreen
             navigation={navigation}
             searchQuery={searchQuery}
+            onBack={goBack}
+            onPropertyClick={(property) => navigateTo('propertyDetail', { property })}
+          />
+        );
+
+      case 'allProperties':
+        return (
+          <AllPropertiesScreen
+            navigation={navigation}
             onBack={goBack}
             onPropertyClick={(property) => navigateTo('propertyDetail', { property })}
           />
