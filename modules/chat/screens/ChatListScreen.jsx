@@ -24,12 +24,16 @@ import {
   ArrowLeft,
 } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
+import { API_BASE_URL, getImageUrl } from '../../../utils/api';
 const { width, height } = Dimensions.get('window');
 
 // ImageWithFallback Component
 const ImageWithFallback = ({ src, alt, style }) => {
   const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [src]);
 
   if (imgError || !src) {
     return (
@@ -43,7 +47,7 @@ const ImageWithFallback = ({ src, alt, style }) => {
 
   return (
     <Image
-      source={{ uri: src || DEFAULT_PROFILE_IMAGE }}
+      source={{ uri: src }}
       style={style}
       onError={() => setImgError(true)}
     />
@@ -122,16 +126,20 @@ export default function ChatListScreen({ navigation, onBack, route }) {
         // 🔥 MAP backend → UI format & Safety check for unique IDs
         const seenIds = new Set();
         const formatted = data
-          .map(chat => ({
-            id: chat.chat_id,
-            name: chat.other_user_name || "User",
-            property: chat.property_title || "Property",
-            lastMessage: chat.last_message || "",
-            timestamp: chat.timestamp || "",
-            unreadCount: chat.unread || 0,
-            avatar: getImageUrl(chat.other_user_image || chat.image),
-            online: false
-          }))
+          .map(chat => {
+            const rawImage = chat.other_user_image || chat.image;
+            const normalizedImage = typeof rawImage === 'string' ? rawImage.trim() : rawImage;
+            return {
+              id: chat.chat_id,
+              name: chat.other_user_name || "User",
+              property: chat.property_title || "Property",
+              lastMessage: chat.last_message || "",
+              timestamp: chat.timestamp || "",
+              unreadCount: chat.unread || 0,
+              avatar: normalizedImage ? getImageUrl(normalizedImage) : null,
+              online: false
+            };
+          })
           .filter(chat => {
             if (seenIds.has(chat.id)) return false;
             seenIds.add(chat.id);

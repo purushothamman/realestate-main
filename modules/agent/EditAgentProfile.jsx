@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
-import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE } from '../../utils/api';
+import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE, uploadFile } from '../../utils/api';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -123,34 +123,17 @@ const EditProfileScreen = ({ onBack, userData, onUpdate }) => {
                 const selectedImage = result.assets[0];
                 console.log('📸 Agent photo picked:', selectedImage.uri);
 
-                const formDataUpload = new FormData();
-                if (Platform.OS === 'web') {
-                    const response = await fetch(selectedImage.uri);
-                    const blob = await response.blob();
-                    formDataUpload.append('profileImage', blob, 'profile.jpg');
-                } else {
-                    const uriParts = selectedImage.uri.split('.');
-                    const fileType = uriParts[uriParts.length - 1];
-                    formDataUpload.append('profileImage', {
-                        uri: selectedImage.uri,
-                        name: `profile.${fileType}`,
-                        type: `image/${fileType.toLowerCase()}`,
-                    });
-                }
-
                 const token = await AsyncStorage.getItem('authToken');
-                const uploadResponse = await fetch(`${API_BASE_URL}/upload/profile-image`, {
-                    method: 'POST',
-                    body: formDataUpload,
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                    }
+                const uploadResponse = await uploadFile('/upload/profile-image', 'profileImage', selectedImage, {
+                    token,
+                    defaultName: 'profile.jpg',
                 });
 
                 const uploadData = await uploadResponse.json();
-                if (uploadResponse.ok) {
-                    handleChange('profileImage', uploadData.url);
-                    setLogoImage(getImageUrl(uploadData.url));
+                if (uploadResponse.ok && (uploadData.url || uploadData.imageUrl)) {
+                    const uploadedUrl = uploadData.url || uploadData.imageUrl;
+                    handleChange('profileImage', uploadedUrl);
+                    setLogoImage(getImageUrl(uploadedUrl));
                     Alert.alert('Success', 'Profile photo uploaded successfully');
                 } else {
                     Alert.alert('Upload Failed', uploadData.message || 'Error uploading image');

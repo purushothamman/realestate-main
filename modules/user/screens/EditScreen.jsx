@@ -42,7 +42,7 @@ import {
     Hash,
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
+import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE, uploadFile } from '../../../utils/api';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -254,39 +254,25 @@ export default function EditScreen({ navigation, onBack, userData, onUpdate }) {
             quality: 0.7,
         });
 
-        if (!result.canceled) {
-            const localUri = result.assets[0].uri;
+        if (!result.canceled && result.assets?.[0]?.uri) {
+            const asset = result.assets[0];
+            const localUri = asset.uri;
 
             // Show preview immediately
             setLogoImage(localUri);
 
             try {
                 const token = await AsyncStorage.getItem('authToken');
-                const formDataUpload = new FormData();
-                const filename = localUri.split('/').pop();
-                const match = /\.(\w+)$/.exec(filename);
-                const type = match ? `image/${match[1]}` : 'image/jpeg';
+                console.log('📤 Uploading image:', {
+                    localUri,
+                    filename: asset.fileName || localUri.split('/').pop(),
+                    type: asset.mimeType || 'image/jpeg',
+                    platform: Platform.OS,
+                });
 
-                console.log('📤 Uploading image:', { localUri, filename, type, platform: Platform.OS });
-
-                if (Platform.OS === 'web') {
-                    const blobRes = await fetch(localUri);
-                    const blob = await blobRes.blob();
-                    formDataUpload.append('profileImage', blob, filename || 'profile.jpg');
-                } else {
-                    formDataUpload.append('profileImage', {
-                        uri: localUri,
-                        name: filename || 'profile.jpg',
-                        type: type.toLowerCase(),
-                    });
-                }
-
-                const uploadRes = await fetch(`${API_BASE_URL}/upload/profile-image`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                    },
-                    body: formDataUpload,
+                const uploadRes = await uploadFile('/upload/profile-image', 'profileImage', asset, {
+                    token,
+                    defaultName: 'profile.jpg',
                 });
 
                 const uploadData = await uploadRes.json();

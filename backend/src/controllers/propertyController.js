@@ -57,6 +57,25 @@ exports.getVerifiedProperties = async (req, res) => {
     }
 };
 
+const DEFAULT_PROPERTY_TYPES = [
+    [1, 'Apartment', 'residential'],
+    [2, 'Villa', 'residential'],
+    [3, 'Plot', 'land'],
+    [4, 'Commercial', 'commercial'],
+];
+
+async function ensureDefaultPropertyTypes(connection) {
+    const [rows] = await connection.query("SELECT COUNT(*) AS count FROM property_types");
+    if ((rows[0]?.count || 0) === 0) {
+        for (const [id, name, category] of DEFAULT_PROPERTY_TYPES) {
+            await connection.query(
+                "INSERT IGNORE INTO property_types (id, name, category, is_active) VALUES (?, ?, ?, 1)",
+                [id, name, category]
+            );
+        }
+    }
+}
+
 // Add Property (with transaction for multi-table insertion)
 exports.addProperty = async (req, res) => {
     const connection = await pool.getConnection();
@@ -177,6 +196,9 @@ exports.addProperty = async (req, res) => {
                 builderIdForRequest = builder_id;
             }
         }
+
+        // Ensure default property_types exist so foreign key constraint succeeds on fresh DBs
+        await ensureDefaultPropertyTypes(connection);
 
         // 1. Insert into properties table
         const [propertyResult] = await connection.query(

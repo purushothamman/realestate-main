@@ -61,3 +61,105 @@ export const getImageUrl = (dbPath) => {
 
 export const DEFAULT_PROPERTY_IMAGE = 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800';
 export const DEFAULT_PROFILE_IMAGE = 'https://www.gravatar.com/avatar/00000000000000000000000000000000?d=mp&f=y';
+
+/**
+ * Sends a FormData request via XMLHttpRequest so React Native `{ uri, name, type }`
+ * file parts work under Expo SDK 58+ (where global `fetch` uses `expo/fetch`, which
+ * rejects React Native `uri` FormData parts).
+ */
+export const uploadFormData = (url, formData, headers = {}, method = 'POST') => {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(method, url);
+
+        Object.entries(headers || {}).forEach(([key, value]) => {
+            if (value !== undefined && value !== null && key.toLowerCase() !== 'content-type') {
+                xhr.setRequestHeader(key, String(value));
+            }
+        });
+
+        xhr.onload = () => {
+            const responseText = xhr.responseText || '';
+            resolve({
+                ok: xhr.status >= 200 && xhr.status < 300,
+                status: xhr.status,
+                text: async () => responseText,
+                json: async () => {
+                    try {
+                        return responseText ? JSON.parse(responseText) : {};
+                    } catch {
+                        throw new Error(`Invalid JSON response (status ${xhr.status})`);
+                    }
+                },
+            });
+        };
+
+        xhr.onerror = () => {
+            reject(new Error('Network request failed during upload'));
+        };
+
+        xhr.ontimeout = () => {
+            reject(new Error('Upload request timed out'));
+        };
+
+        xhr.send(formData);
+    });
+};
+
+const inferMimeType = (filename, fallback = 'image/jpeg') => {
+    const match = /\.(\w+)$/.exec(filename || '');
+    if (!match) return fallback;
+    const ext = match[1].toLowerCase();
+    if (ext === 'pdf') return 'application/pdf';
+    if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+    if (ext === 'png' || ext === 'webp' || ext === 'gif' || ext === 'heic' || ext === 'heif') {
+        return `image/${ext}`;
+    }
+    return fallback;
+};
+
+/**
+ * Builds a multipart FormData payload from an Expo picker asset or local URI
+ * and uploads it to the given API endpoint.
+ */
+export const uploadFile = async (
+    endpoint,
+    fieldName,
+    assetOrUri,
+    { token, defaultName = 'upload.jpg', defaultType = 'image/jpeg' } = {}
+) => {
+    const uri = typeof assetOrUri === 'string' ? assetOrUri : assetOrUri?.uri;
+    if (!uri) {
+        throw new Error('No file URI provided');
+    }
+
+    const name =
+        (typeof assetOrUri === 'object' && (assetOrUri.fileName || assetOrUri.name)) ||
+        uri.split('/').pop()?.split('?')[0] ||
+        defaultName;
+    const rawType =
+        (typeof assetOrUri === 'object' && assetOrUri.mimeType) ||
+        inferMimeType(name, defaultType);
+    const mimeType = rawType.toLowerCase() === 'image/jpg' ? 'image/jpeg' : rawType.toLowerCase();
+
+    const formData = new FormData();
+    if (Platform.OS === 'web') {
+        if (typeof assetOrUri === 'object' && assetOrUri?.file) {
+            formData.append(fieldName, assetOrUri.file, name);
+        } else {
+            const blobRes = await fetch(uri);
+            const blob = await blobRes.blob();
+            formData.append(fieldName, blob, name);
+        }
+    } else {
+        formData.append(fieldName, {
+            uri,
+            name,
+            type: mimeType,
+        });
+    }
+
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const url = endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${endpoint}`;
+    return uploadFormData(url, formData, headers);
+};

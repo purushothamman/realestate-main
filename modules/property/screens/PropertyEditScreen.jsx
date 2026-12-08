@@ -33,7 +33,7 @@ import {
   RotateCcw,
 } from 'lucide-react-native';
 
-import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, uploadFile } from '../../../utils/api';
 
 /* ── Design tokens ── */
 const G = '#1B5E3B';
@@ -230,16 +230,12 @@ export default function PropertyEditScreen({ navigation, route, property, onSave
       if (!token) { Alert.alert('Error', 'You must be logged in.'); return; }
       for (const asset of result.assets) {
         try {
-          const fd = new FormData();
-          fd.append('image', Platform.OS === 'web'
-            ? asset.file || await (await fetch(asset.uri)).blob()
-            : { uri: asset.uri, name: asset.fileName || `img-${Date.now()}.jpg`, type: asset.mimeType || 'image/jpeg' }
-          );
-          const r = await fetch(`${API_BASE_URL}/upload/property-image`, {
-            method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd,
+          const r = await uploadFile('/upload/property-image', 'image', asset, {
+            token,
+            defaultName: `img-${Date.now()}.jpg`,
           });
           const d = await r.json();
-          if (d.success && d.url) setImages(prev => [...prev, d.url]);
+          if (r.ok && d.success && d.url) setImages(prev => [...prev, d.url]);
         } catch (e) { Alert.alert('Upload Failed', 'One image could not be uploaded.'); }
       }
       setTouched(true);

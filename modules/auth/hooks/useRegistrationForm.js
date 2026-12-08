@@ -3,7 +3,7 @@ import { Alert, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
-import { API_BASE_URL } from '../../../utils/api';
+import { API_BASE_URL, uploadFile } from '../../../utils/api';
 
 const INITIAL_FORM_DATA = {
     name: '',
@@ -151,29 +151,8 @@ export const useRegistrationForm = (navigation, onNavigateToLogin, onRegisterSuc
                 setErrors((prev) => ({ ...prev, profileImage: '' }));
 
                 try {
-                    const formDataUpload = new FormData();
-                    if (Platform.OS === 'web') {
-                        if (asset.file) {
-                            formDataUpload.append('profileImage', asset.file);
-                        } else {
-                            const response = await fetch(asset.uri);
-                            const blob = await response.blob();
-                            const name = asset.fileName || `profile-${Date.now()}.jpg`;
-                            formDataUpload.append('profileImage', blob, name);
-                        }
-                    } else {
-                        const name = asset.fileName || `profile-${Date.now()}.jpg`;
-                        const type = asset.mimeType || 'image/jpeg';
-                        formDataUpload.append('profileImage', {
-                            uri: asset.uri,
-                            name,
-                            type,
-                        });
-                    }
-
-                    const response = await fetch(`${API_BASE_URL}/upload/profile-image`, {
-                        method: 'POST',
-                        body: formDataUpload,
+                    const response = await uploadFile('/upload/profile-image', 'profileImage', asset, {
+                        defaultName: `profile-${Date.now()}.jpg`,
                     });
 
                     const data = await response.json();
@@ -225,18 +204,12 @@ export const useRegistrationForm = (navigation, onNavigateToLogin, onRegisterSuc
                 setErrors((prev) => ({ ...prev, registrationCertificate: '' }));
 
                 try {
-                    const formDataUpload = new FormData();
-                    formDataUpload.append('registrationCertificate', {
-                        uri: asset.uri,
-                        type: asset.mimeType || 'application/pdf',
-                        name: asset.name || 'certificate.pdf',
-                    });
-
-                    const response = await fetch(`${API_BASE_URL}/upload/registration-certificate`, {
-                        method: 'POST',
-                        body: formDataUpload,
-                        headers: { 'Content-Type': 'multipart/form-data' },
-                    });
+                    const response = await uploadFile(
+                        '/upload/registration-certificate',
+                        'registrationCertificate',
+                        asset,
+                        { defaultName: 'certificate.pdf', defaultType: 'application/pdf' }
+                    );
 
                     const data = await response.json();
                     if (!response.ok) throw new Error(data.message || 'Failed to upload document');

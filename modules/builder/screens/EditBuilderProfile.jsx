@@ -16,7 +16,7 @@ import {
     Platform,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE, DEFAULT_PROPERTY_IMAGE, uploadFile } from '../../../utils/api';
 import {
     Home,
     BookOpen,
@@ -120,34 +120,17 @@ export default function EditProfile({ navigation, onBack, userData, onUpdate }) 
                 const selectedImage = result.assets[0];
                 console.log('📸 Builder logo picked:', selectedImage.uri);
 
-                const formDataUpload = new FormData();
-                if (Platform.OS === 'web') {
-                    const response = await fetch(selectedImage.uri);
-                    const blob = await response.blob();
-                    formDataUpload.append('profileImage', blob, 'profile.jpg');
-                } else {
-                    const uriParts = selectedImage.uri.split('.');
-                    const fileType = uriParts[uriParts.length - 1];
-                    formDataUpload.append('profileImage', {
-                        uri: selectedImage.uri,
-                        name: `profile.${fileType}`,
-                        type: `image/${fileType.toLowerCase()}`,
-                    });
-                }
-
                 const token = await AsyncStorage.getItem('authToken');
-                const uploadResponse = await fetch(`${API_BASE_URL}/upload/profile-image`, {
-                    method: 'POST',
-                    body: formDataUpload,
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                    }
+                const uploadResponse = await uploadFile('/upload/profile-image', 'profileImage', selectedImage, {
+                    token,
+                    defaultName: 'profile.jpg',
                 });
 
                 const uploadData = await uploadResponse.json();
-                if (uploadResponse.ok) {
-                    setFormData(prev => ({ ...prev, profileImage: uploadData.url }));
-                    setLogoImage(getImageUrl(uploadData.url));
+                if (uploadResponse.ok && (uploadData.url || uploadData.imageUrl)) {
+                    const uploadedUrl = uploadData.url || uploadData.imageUrl;
+                    setFormData(prev => ({ ...prev, profileImage: uploadedUrl }));
+                    setLogoImage(getImageUrl(uploadedUrl));
                     Alert.alert('Success', 'Logo uploaded successfully');
                 } else {
                     Alert.alert('Upload Failed', uploadData.message || 'Error uploading image');

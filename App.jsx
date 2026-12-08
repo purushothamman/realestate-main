@@ -807,6 +807,7 @@ export default function App() {
           <FavoritesScreen
             navigation={navigation}
             onBack={goBack}
+            onPropertyClick={(property) => navigateTo('propertyDetail', { property })}
           />
         );
 

@@ -41,7 +41,7 @@ import {
 
 const { width } = Dimensions.get('window');
 
-import { API_BASE_URL } from '../../../utils/api';
+import { API_BASE_URL, uploadFile } from '../../../utils/api';
 
 
 const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
@@ -237,36 +237,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
 
     const uploadImageToServer = async (asset, token) => {
         try {
-            const formData = new FormData();
-
-            if (Platform.OS === 'web') {
-                if (asset.file) {
-                    // On web, expo-image-picker provides a real File; use it so the server receives binary
-                    formData.append('image', asset.file);
-                } else {
-                    // Fallback: fetch blob from uri (e.g. blob:...) and send as file
-                    const response = await fetch(asset.uri);
-                    const blob = await response.blob();
-                    const name = asset.fileName || `property-${Date.now()}.jpg`;
-                    formData.append('image', blob, name);
-                }
-            } else {
-                // On native (iOS/Android), use uri/name/type object
-                const name = asset.fileName || `property-${Date.now()}.jpg`;
-                const type = asset.mimeType || 'image/jpeg';
-                formData.append('image', {
-                    uri: asset.uri,
-                    name,
-                    type,
-                });
-            }
-
-            const response = await fetch(`${API_BASE_URL}/upload/property-image`, {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                },
-                body: formData,
+            const response = await uploadFile('/upload/property-image', 'image', asset, {
+                token,
+                defaultName: `property-${Date.now()}.jpg`,
             });
 
             const data = await response.json();

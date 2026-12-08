@@ -38,7 +38,7 @@ import {
 
 const { width } = Dimensions.get('window');
 
-import { API_BASE_URL } from '../../../utils/api';
+import { API_BASE_URL, uploadFile } from '../../../utils/api';
 
 
 const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
@@ -147,33 +147,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
 
     const uploadImageToServer = async (asset, token) => {
         try {
-            const formData = new FormData();
-
-            if (Platform.OS === 'web') {
-                if (asset.file) {
-                    formData.append('image', asset.file);
-                } else {
-                    const response = await fetch(asset.uri);
-                    const blob = await response.blob();
-                    const name = asset.fileName || `property-${Date.now()}.jpg`;
-                    formData.append('image', blob, name);
-                }
-            } else {
-                const name = asset.fileName || `property-${Date.now()}.jpg`;
-                const type = asset.mimeType || 'image/jpeg';
-                formData.append('image', {
-                    uri: asset.uri,
-                    name,
-                    type,
-                });
-            }
-
-            const response = await fetch(`${API_BASE_URL}/upload/property-image`, {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                },
-                body: formData,
+            const response = await uploadFile('/upload/property-image', 'image', asset, {
+                token,
+                defaultName: `property-${Date.now()}.jpg`,
             });
 
             const data = await response.json();
@@ -409,7 +385,7 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
             const data = await response.json();
 
             if (!response.ok) {
-                throw new Error(data.message || 'Failed to add property');
+                throw new Error(data.error || data.message || 'Failed to add property');
             }
 
             Animated.sequence([
