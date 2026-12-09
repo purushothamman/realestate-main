@@ -430,7 +430,7 @@ const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
         <TouchableOpacity
           style={styles.fabButton}
           activeOpacity={0.8}
-          onPress={() => navigation?.navigate('Explore')}
+          onPress={() => navigation?.navigate('allProperties')}
         >
           <Plus color="#fff" size={24} />
         </TouchableOpacity>
