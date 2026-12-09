@@ -24,22 +24,26 @@ exports.listBuilderRequests = async (req, res) => {
 
         p.id as property_id,
         p.title as property_title,
+        p.address as property_address,
         p.city as property_city,
         p.state as property_state,
         p.price as property_price,
+        p.listing_type as listing_type,
+        p.description as property_description,
         p.status as property_status,
         (
           SELECT image_url
           FROM property_images pi
           WHERE pi.property_id = p.id
-          ORDER BY pi.sort_order ASC
+          ORDER BY pi.is_primary DESC, pi.sort_order ASC
           LIMIT 1
         ) as property_image,
 
         a.id as agent_id,
         a.name as agent_name,
         a.email as agent_email,
-        a.phone as agent_phone
+        a.phone as agent_phone,
+        a.profile_image as agent_avatar
       FROM property_requests pr
       JOIN properties p ON pr.property_id = p.id
       JOIN users a ON pr.agent_id = a.id
@@ -253,6 +257,13 @@ exports.approveRequest = async (req, res) => {
       );
     }
 
+    await connection.query(
+      `UPDATE notifications
+       SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
+       WHERE user_id = ? AND related_entity_type = 'property_request' AND related_entity_id = ? AND is_read = FALSE`,
+      [builderId, requestId]
+    );
+
     await connection.commit();
     res.json({ success: true, message: "Request approved. Property is now active.", property_id: propertyId });
   } catch (error) {
@@ -291,6 +302,13 @@ exports.rejectRequest = async (req, res) => {
     await connection.query(
       "UPDATE property_requests SET status = 'rejected', rejection_reason = ?, responded_at = NOW(), updated_at = NOW() WHERE id = ?",
       [rejection_reason || null, requestId]
+    );
+
+    await connection.query(
+      `UPDATE notifications
+       SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
+       WHERE user_id = ? AND related_entity_type = 'property_request' AND related_entity_id = ? AND is_read = FALSE`,
+      [builderId, requestId]
     );
 
     // Property remains blocked (as required)

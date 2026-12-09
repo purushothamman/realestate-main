@@ -28,7 +28,13 @@ exports.getNotifications = async (req, res) => {
             createdAt: r.created_at,
         }));
 
-        res.json({ success: true, notifications: list });
+        const [countRows] = await pool.query(
+            "SELECT COUNT(*) AS unreadCount FROM notifications WHERE user_id = ? AND is_read = FALSE",
+            [userId]
+        );
+        const unreadCount = Number(countRows?.[0]?.unreadCount || 0);
+
+        res.json({ success: true, notifications: list, unreadCount });
     } catch (err) {
         console.error("getNotifications error:", err);
         res.status(500).json({ success: false, message: err.message });
@@ -53,6 +59,36 @@ exports.markRead = async (req, res) => {
         res.json({ success: true, message: "Marked as read" });
     } catch (err) {
         console.error("markRead error:", err);
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// GET /api/notifications/unread-count — unread notification count for current user
+exports.getUnreadCount = async (req, res) => {
+    try {
+        const userId = req.user.id;
+        const [rows] = await pool.query(
+            "SELECT COUNT(*) AS unreadCount FROM notifications WHERE user_id = ? AND is_read = FALSE",
+            [userId]
+        );
+        res.json({ success: true, unreadCount: Number(rows?.[0]?.unreadCount || 0) });
+    } catch (err) {
+        console.error("getUnreadCount error:", err);
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// PATCH /api/notifications/read-all — mark all notifications as read for current user
+exports.markAllRead = async (req, res) => {
+    try {
+        const userId = req.user.id;
+        await pool.query(
+            "UPDATE notifications SET is_read = TRUE, read_at = CURRENT_TIMESTAMP WHERE user_id = ? AND is_read = FALSE",
+            [userId]
+        );
+        res.json({ success: true, unreadCount: 0, message: "All notifications marked as read" });
+    } catch (err) {
+        console.error("markAllRead error:", err);
         res.status(500).json({ success: false, message: err.message });
     }
 };
@@ -189,6 +225,53 @@ exports.getNotificationDetail = async (req, res) => {
                 );
                 if (chatRows && chatRows.length > 0) {
                     result.chatId = chatRows[0].id;
+                }
+            }
+        } else if (notif.type === 'user_inquiry' && notif.related_entity_type === 'inquiry') {
+            const inquiryId = notif.related_entity_id;
+            result.inquiryId = inquiryId;
+
+            const [inqRows] = await pool.query(
+                `SELECT i.user_id, i.property_id, i.status, i.initial_message,
+                        p.id as prop_id, p.title as prop_title, p.price as prop_price,
+                        p.city as prop_city, p.address as prop_address, p.listing_type as prop_listing_type,
+                        (SELECT image_url FROM property_images pi WHERE pi.property_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) as prop_image,
+                        u.id as buyer_id, u.name as buyer_name, u.email as buyer_email, u.phone as buyer_phone, u.profile_image as buyer_avatar,
+                        (SELECT id FROM chats c WHERE c.inquiry_id = i.id LIMIT 1) as chat_id
+                 FROM inquiries i
+                 LEFT JOIN properties p ON p.id = i.property_id
+                 LEFT JOIN users u ON u.id = i.user_id
+                 WHERE i.id = ?
+                 LIMIT 1`,
+                [inquiryId]
+            );
+
+            if (inqRows && inqRows.length > 0) {
+                const inq = inqRows[0];
+                result.status = inq.status || 'pending';
+                result.initialMessage = inq.initial_message || notif.body;
+                result.chatId = inq.chat_id || null;
+
+                if (inq.buyer_id) {
+                    result.sender = {
+                        id: inq.buyer_id,
+                        name: inq.buyer_name || 'Buyer',
+                        email: inq.buyer_email || '',
+                        phone: inq.buyer_phone || '',
+                        role: 'Buyer',
+                        avatar: inq.buyer_avatar || null,
+                    };
+                }
+                if (inq.prop_id) {
+                    result.property = {
+                        id: inq.prop_id,
+                        title: inq.prop_title,
+                        price: inq.prop_price,
+                        city: inq.prop_city,
+                        address: inq.prop_address,
+                        type: inq.prop_listing_type,
+                        image: inq.prop_image || null,
+                    };
                 }
             }
         }

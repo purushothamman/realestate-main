@@ -1,16 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  Image,
   ImageBackground,
   Dimensions,
   StatusBar,
   ActivityIndicator,
   Platform,
   SafeAreaView,
+  Alert,
+  RefreshControl,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -29,8 +32,15 @@ import {
   MessageSquare,
   BarChart3,
   MapPin,
+  User,
+  Briefcase,
+  Phone,
+  Check,
+  X,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { useNotifications } from '../../../context/NotificationsContext';
+import NotificationRequestPopup from '../../../components/NotificationRequestPopup';
 
 // ─── Responsive helpers ───────────────────────────────────────────────────────
 // All layout decisions are driven by the CURRENT window width so the component
@@ -80,24 +90,22 @@ export default function BuilderDashboard({
   onAddProperty,
   onAssignAgent,
 }) {
+  const { unreadCount, refreshUnreadCount, activePopup, dismissPopup } = useNotifications();
   const [dashboardData, setDashboardData]     = useState(null);
   const [loading, setLoading]                 = useState(true);
+  const [refreshing, setRefreshing]           = useState(false);
   const [error, setError]                     = useState(null);
-  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [pendingItems, setPendingItems]       = useState([]);
+  const [processingKey, setProcessingKey]     = useState(null);
 
   const r = useResponsive(); // reactive layout values
 
-  useEffect(() => {
-    fetchDashboardData();
-    fetchPendingRequestsCount();
-  }, []);
-
-  // ── Backend calls (unchanged) ────────────────────────────────────────────
-
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
-      setError(null);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       const token = await AsyncStorage.getItem('authToken');
       if (!token) throw new Error('Authentication required');
       const response = await fetch(`${API_BASE_URL}/builder/dashboard`, {
@@ -109,29 +117,75 @@ export default function BuilderDashboard({
       setDashboardData(data);
     } catch (err) {
       console.error('Dashboard fetch error:', err);
-      setError(err.message);
+      if (!silent) setError(err.message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, []);
 
-  const fetchPendingRequestsCount = async () => {
+  const fetchPendingItems = useCallback(async () => {
     try {
       const token = await AsyncStorage.getItem('authToken');
       if (!token) return;
-      const response = await fetch(`${API_BASE_URL}/property-requests/builder?status=pending`, {
-        method: 'GET',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-      });
-      const data = await response.json();
-      if (response.ok && data.success) setPendingRequestsCount((data.requests || []).length);
+      const headers = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+      const [inqRes, reqRes] = await Promise.allSettled([
+        fetch(`${API_BASE_URL}/inquiries/builder?status=pending`, { method: 'GET', headers }),
+        fetch(`${API_BASE_URL}/property-requests/builder?status=pending`, { method: 'GET', headers }),
+      ]);
+
+      const combined = [];
+
+      if (inqRes.status === 'fulfilled' && inqRes.value.ok) {
+        const inqData = await inqRes.value.json().catch(() => null);
+        if (inqData?.success && Array.isArray(inqData.inquiries)) {
+          inqData.inquiries.forEach((inq) => {
+            combined.push({ ...inq, itemType: 'inquiry', uniqueKey: `inquiry-${inq.id}` });
+          });
+        }
+      }
+
+      if (reqRes.status === 'fulfilled' && reqRes.value.ok) {
+        const reqData = await reqRes.value.json().catch(() => null);
+        if (reqData?.success && Array.isArray(reqData.requests)) {
+          reqData.requests.forEach((reqItem) => {
+            combined.push({ ...reqItem, itemType: 'agent_request', uniqueKey: `agent-${reqItem.id}` });
+          });
+        }
+      }
+
+      combined.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      setPendingItems(combined);
     } catch (err) {
-      console.error('Fetch property requests count error:', err);
+      console.error('Fetch pending items error:', err);
     }
-  };
+  }, []);
+
+  const refreshAll = useCallback(async ({ silent = true } = {}) => {
+    await Promise.all([
+      fetchDashboardData({ silent }),
+      fetchPendingItems(),
+      refreshUnreadCount(),
+    ]);
+  }, [fetchDashboardData, fetchPendingItems, refreshUnreadCount]);
+
+  useEffect(() => {
+    refreshAll({ silent: false });
+    const interval = setInterval(() => {
+      refreshAll({ silent: true });
+    }, 12000);
+    return () => clearInterval(interval);
+  }, [refreshAll]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await refreshAll({ silent: true });
+    setRefreshing(false);
+  }, [refreshAll]);
 
   const handleAcceptInquiry = async (inquiryId) => {
     try {
+      setProcessingKey(`inquiry-${inquiryId}`);
       const token = await AsyncStorage.getItem('authToken');
       const response = await fetch(`${API_BASE_URL}/inquiries/${inquiryId}/accept`, {
         method: 'PUT',
@@ -140,12 +194,14 @@ export default function BuilderDashboard({
       const data = await response.json();
       if (response.ok && data.success) {
         Alert.alert('Success', 'Inquiry accepted! You can now chat with the user.');
-        fetchInquiries();
+        await refreshAll({ silent: true });
       } else {
         Alert.alert('Error', data.message || 'Failed to accept inquiry');
       }
     } catch (error) {
       Alert.alert('Error', 'Failed to accept inquiry');
+    } finally {
+      setProcessingKey(null);
     }
   };
 
@@ -156,6 +212,7 @@ export default function BuilderDashboard({
         text: 'Reject', style: 'destructive',
         onPress: async () => {
           try {
+            setProcessingKey(`inquiry-${inquiryId}`);
             const token = await AsyncStorage.getItem('authToken');
             const response = await fetch(`${API_BASE_URL}/inquiries/${inquiryId}/reject`, {
               method: 'PUT',
@@ -165,12 +222,67 @@ export default function BuilderDashboard({
             const data = await response.json();
             if (response.ok && data.success) {
               Alert.alert('Success', 'Inquiry rejected');
-              fetchInquiries();
+              await refreshAll({ silent: true });
             } else {
               Alert.alert('Error', data.message || 'Failed to reject inquiry');
             }
           } catch (error) {
             Alert.alert('Error', 'Failed to reject inquiry');
+          } finally {
+            setProcessingKey(null);
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleApproveAgentRequest = async (requestId) => {
+    try {
+      setProcessingKey(`agent-${requestId}`);
+      const token = await AsyncStorage.getItem('authToken');
+      const response = await fetch(`${API_BASE_URL}/property-requests/${requestId}/approve`, {
+        method: 'PUT',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+      const data = await response.json();
+      if (response.ok && data.success) {
+        Alert.alert('Approved', 'Agent property listing is now active.');
+        await refreshAll({ silent: true });
+      } else {
+        Alert.alert('Error', data.message || 'Failed to approve request');
+      }
+    } catch (err) {
+      Alert.alert('Error', 'Failed to approve request');
+    } finally {
+      setProcessingKey(null);
+    }
+  };
+
+  const handleRejectAgentRequest = async (requestId) => {
+    Alert.alert('Reject Agent Request', 'Are you sure you want to reject this property submission?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Reject', style: 'destructive',
+        onPress: async () => {
+          try {
+            setProcessingKey(`agent-${requestId}`);
+            const token = await AsyncStorage.getItem('authToken');
+            const response = await fetch(`${API_BASE_URL}/property-requests/${requestId}/reject`, {
+              method: 'PUT',
+              headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ rejection_reason: 'Disapproved by builder' }),
+            });
+            const data = await response.json();
+            if (response.ok && data.success) {
+              Alert.alert('Rejected', 'Agent request rejected.');
+              await refreshAll({ silent: true });
+            } else {
+              Alert.alert('Error', data.message || 'Failed to reject request');
+            }
+          } catch (err) {
+            Alert.alert('Error', 'Failed to reject request');
+          } finally {
+            setProcessingKey(null);
           }
         },
       },
@@ -182,6 +294,10 @@ export default function BuilderDashboard({
   const stats = dashboardData?.stats || {
     activeProjects: 0, totalListings: 0, pendingInquiries: 0, upcomingDeadlines: 0,
   };
+  const pendingInquiriesDisplayCount = Math.max(
+    Number(stats.pendingInquiries || 0),
+    pendingItems.length
+  );
   const recentListings  = dashboardData?.recentListings  || [];
   const activeProjects  = dashboardData?.activeListings  || [];
 
@@ -232,7 +348,7 @@ export default function BuilderDashboard({
         <StatusBar barStyle="light-content" backgroundColor="#000" />
         <Text style={styles.errorTitle}>Unable to load dashboard</Text>
         <Text style={styles.errorMessage}>{error}</Text>
-        <TouchableOpacity style={styles.retryButton} onPress={fetchDashboardData}>
+        <TouchableOpacity style={styles.retryButton} onPress={() => refreshAll({ silent: false })}>
           <Text style={styles.retryButtonText}>Retry</Text>
         </TouchableOpacity>
         {onBack && (
@@ -276,17 +392,29 @@ export default function BuilderDashboard({
                 <Text style={styles.logoText}>EstateHub</Text>
               </View>
               <View style={styles.topBarRight}>
-                <TouchableOpacity
-                  style={styles.notificationButton}
-                  onPress={() => navigation.navigate('builderNotifications')}
-                >
-                  <Bell size={22} color="#FFF" strokeWidth={2} />
-                  {pendingRequestsCount > 0 && (
-                    <View style={styles.notificationBadge}>
-                      <Text style={styles.notificationBadgeText}>{pendingRequestsCount}</Text>
-                    </View>
-                  )}
-                </TouchableOpacity>
+                <View style={styles.bellWrapper}>
+                  <TouchableOpacity
+                    style={styles.notificationButton}
+                    onPress={() => {
+                      dismissPopup();
+                      navigation.navigate('builderNotifications');
+                    }}
+                  >
+                    <Bell size={22} color="#FFF" strokeWidth={2} />
+                    {unreadCount > 0 && !activePopup && (
+                      <View style={styles.notificationBadge}>
+                        <Text style={styles.notificationBadgeText}>
+                          {unreadCount > 99 ? '99+' : unreadCount}
+                        </Text>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                  <NotificationRequestPopup
+                    popup={activePopup}
+                    onDismiss={dismissPopup}
+                    onPress={() => navigation.navigate('builderNotifications')}
+                  />
+                </View>
                 <TouchableOpacity>
                   <Settings size={22} color="#FFF" strokeWidth={2} />
                 </TouchableOpacity>
@@ -311,6 +439,14 @@ export default function BuilderDashboard({
         style={styles.scrollView}
         contentContainerStyle={[styles.scrollContent, { paddingHorizontal: hPad }]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={['#2D6A4F']}
+            tintColor="#2D6A4F"
+          />
+        }
       >
 
         {/* ── Stats grid ─────────────────────────────────────────────────── */}
@@ -342,7 +478,7 @@ export default function BuilderDashboard({
               iconBg: '#F9731615',
               badge: <Text style={styles.newBadge}>View All</Text>,
               label: 'Pending Inquiries',
-              value: stats.pendingInquiries,
+              value: pendingInquiriesDisplayCount,
               onPress: () => navigation.navigate('builderInquiries'),
             },
             {
@@ -403,6 +539,119 @@ export default function BuilderDashboard({
             ))}
           </View>
         </View>
+
+        {/* ── Pending inquiries & agent requests ─────────────────────────── */}
+        {pendingItems.length > 0 && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Pending Inquiries</Text>
+              <TouchableOpacity onPress={() => navigation.navigate('builderInquiries')}>
+                <Text style={styles.viewAll}>View All</Text>
+              </TouchableOpacity>
+            </View>
+
+            {pendingItems.slice(0, 3).map((item) => {
+              const isAgentReq = item.itemType === 'agent_request';
+              const thumb = isAgentReq
+                ? getImageUrl(item.property_image) || DEFAULT_PROPERTY_IMAGE
+                : getImageUrl(item.property_images?.[0] || item.property_image) || DEFAULT_PROPERTY_IMAGE;
+              const isBusy = processingKey === item.uniqueKey;
+
+              const CardContainer = isAgentReq ? TouchableOpacity : View;
+              const cardProps = isAgentReq
+                ? {
+                    activeOpacity: 0.8,
+                    onPress: () => navigation.navigate('builderRequestDetail', { requestId: item.id }),
+                  }
+                : {};
+
+              return (
+                <CardContainer key={item.uniqueKey} style={styles.inquiryCard} {...cardProps}>
+                  <View style={styles.inquiryImageContainer}>
+                    <Image source={{ uri: thumb }} style={styles.inquiryImage} resizeMode="cover" />
+                  </View>
+
+                  <View style={styles.inquiryContent}>
+                    <View style={styles.inquiryTypeRow}>
+                      <View
+                        style={[
+                          styles.inquiryTypeBadge,
+                          isAgentReq ? styles.agentTypeBadge : styles.buyerTypeBadge,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.inquiryTypeText,
+                            isAgentReq ? styles.agentTypeText : styles.buyerTypeText,
+                          ]}
+                        >
+                          {isAgentReq ? 'Agent Request' : 'Buyer Inquiry'}
+                        </Text>
+                      </View>
+                      <Text style={styles.inquiryDateInline}>
+                        {new Date(item.created_at).toLocaleDateString()}
+                      </Text>
+                    </View>
+
+                    <Text style={styles.inquiryPropertyTitle} numberOfLines={1}>
+                      {item.property_title || 'Property'}
+                    </Text>
+
+                    <View style={styles.inquiryUserRow}>
+                      {isAgentReq ? (
+                        <Briefcase size={13} color="#2D6A4F" strokeWidth={2} />
+                      ) : (
+                        <User size={13} color="#6B7280" strokeWidth={2} />
+                      )}
+                      <Text style={styles.inquiryUserName} numberOfLines={1}>
+                        {isAgentReq
+                          ? `${item.agent_name || 'Agent'}${item.agent_phone ? ` · ${item.agent_phone}` : ''}`
+                          : item.user_name || 'Buyer'}
+                      </Text>
+                    </View>
+
+                    <Text style={styles.inquiryMessage} numberOfLines={2}>
+                      {isAgentReq
+                        ? `Submitted "${item.property_title}" for your approval${
+                            item.property_city ? ` · ${item.property_city}` : ''
+                          }`
+                        : `"${item.initial_message || ''}"`}
+                    </Text>
+
+                    <View style={styles.inquiryActions}>
+                      <TouchableOpacity
+                        style={styles.rejectButton}
+                        disabled={isBusy}
+                        onPress={() =>
+                          isAgentReq
+                            ? handleRejectAgentRequest(item.id)
+                            : handleRejectInquiry(item.id)
+                        }
+                      >
+                        <X size={15} color="#DC2626" strokeWidth={2.2} />
+                        <Text style={styles.rejectButtonText}>Reject</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.acceptButton}
+                        disabled={isBusy}
+                        onPress={() =>
+                          isAgentReq
+                            ? handleApproveAgentRequest(item.id)
+                            : handleAcceptInquiry(item.id)
+                        }
+                      >
+                        <Check size={15} color="#FFF" strokeWidth={2.2} />
+                        <Text style={styles.acceptButtonText}>
+                          {isAgentReq ? 'Approve' : 'Accept'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </CardContainer>
+              );
+            })}
+          </View>
+        )}
 
         {/* ── Active projects ─────────────────────────────────────────────── */}
         {activeProjects.length > 0 && (
@@ -591,6 +840,7 @@ const styles = StyleSheet.create({
   },
   headerContent: {
     flex: 1,
+    zIndex: 20,
     // Reduced bottom padding vs original (was 48) so the welcome text sits
     // higher and the cards don't need to overlap as aggressively.
     paddingBottom: 28,
@@ -600,6 +850,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 16,
+    zIndex: 50,
   },
   topBarLeft: {
     flexDirection: 'row',
@@ -623,16 +874,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+    zIndex: 50,
   },
-  notificationButton: { position: 'relative' },
+  bellWrapper: {
+    position: 'relative',
+    alignItems: 'center',
+    zIndex: 60,
+  },
+  notificationButton: { position: 'relative', padding: 2 },
   notificationBadge: {
     position: 'absolute',
     top: -4,
-    right: -4,
-    width: 18,
+    right: -6,
+    minWidth: 18,
     height: 18,
+    paddingHorizontal: 4,
     borderRadius: 9,
-    backgroundColor: '#EF4444',
+    backgroundColor: '#2D6A4F',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -972,6 +1232,23 @@ const styles = StyleSheet.create({
   inquiryImageContainer: { width: 76, height: 76, borderRadius: 10, overflow: 'hidden' },
   inquiryImage: { width: '100%', height: '100%' },
   inquiryContent: { flex: 1 },
+  inquiryTypeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  inquiryTypeBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  agentTypeBadge: { backgroundColor: '#E8F5ED' },
+  buyerTypeBadge: { backgroundColor: '#EFF6FF' },
+  inquiryTypeText: { fontSize: 10.5, fontWeight: '700' },
+  agentTypeText: { color: '#2D6A4F' },
+  buyerTypeText: { color: '#2563EB' },
+  inquiryDateInline: { fontSize: 11, color: '#9CA3AF' },
   inquiryPropertyTitle: { fontSize: 14, fontWeight: '700', color: '#111827', marginBottom: 4 },
   inquiryUserRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 6 },
   inquiryUserName: { fontSize: 13, color: '#6B7280', fontWeight: '500' },

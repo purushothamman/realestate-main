@@ -16,11 +16,20 @@ exports.getDashboard = async (req, res) => {
             [builderId]
         );
 
-        // Pending Inquiries Count
+        // Pending Buyer Inquiries Count
         const [pendingRows] = await pool.query(
             "SELECT COUNT(*) as pending FROM inquiries WHERE builder_id = ? AND status = 'pending'",
             [builderId]
         );
+
+        // Pending Agent Property Requests Count
+        const [pendingAgentRows] = await pool.query(
+            "SELECT COUNT(*) as pending FROM property_requests WHERE builder_id = ? AND status = 'pending'",
+            [builderId]
+        );
+
+        const pendingUserInquiries = Number(pendingRows[0]?.pending || 0);
+        const pendingAgentRequests = Number(pendingAgentRows[0]?.pending || 0);
 
         // Get all properties with full details
         const [properties] = await pool.query(
@@ -132,7 +141,9 @@ exports.getDashboard = async (req, res) => {
             stats: {
                 totalListings: totalRows[0].total,
                 activeProjects: activeRows[0].active,
-                pendingInquiries: pendingRows[0].pending,
+                pendingInquiries: pendingUserInquiries + pendingAgentRequests,
+                pendingUserInquiries,
+                pendingAgentRequests,
                 upcomingDeadlines: activeRows[0].active // Approximation
             },
             recentListings: formattedProperties.slice(0, 5),

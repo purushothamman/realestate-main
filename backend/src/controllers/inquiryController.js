@@ -86,6 +86,29 @@ exports.createInquiry = async (req, res) => {
             );
         }
 
+        // Notify the recipient (builder or agent) about the new user inquiry
+        try {
+            if (recipientId && String(recipientId) !== String(userId)) {
+                const [buyerRows] = await pool.query(
+                    'SELECT name FROM users WHERE id = ?',
+                    [userId]
+                );
+                const buyerName = buyerRows?.[0]?.name || 'A buyer';
+                await pool.query(
+                    `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
+                     VALUES (?, 'user_inquiry', ?, ?, 'inquiry', ?)`,
+                    [
+                        recipientId,
+                        `New inquiry from ${buyerName}`,
+                        `${buyerName} inquired about "${propertyName}".`,
+                        inquiryId,
+                    ]
+                );
+            }
+        } catch (notifErr) {
+            console.error('Create inquiry notification error (non-fatal):', notifErr.message);
+        }
+
         res.json({
             success: true,
             message: 'Inquiry created successfully',
@@ -270,6 +293,18 @@ exports.acceptInquiry = async (req, res) => {
             [inquiryId]
         );
 
+        // Mark corresponding unread inquiry notification as read
+        try {
+            await pool.query(
+                `UPDATE notifications
+                 SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
+                 WHERE user_id = ? AND related_entity_type = 'inquiry' AND related_entity_id = ? AND is_read = FALSE`,
+                [builderId, inquiryId]
+            );
+        } catch (notifErr) {
+            console.error('Accept inquiry markRead error (non-fatal):', notifErr.message);
+        }
+
         // Get chat_id associated with this inquiry
         const [chat] = await pool.query(
             'SELECT id FROM chats WHERE inquiry_id = ?',
@@ -318,6 +353,18 @@ exports.rejectInquiry = async (req, res) => {
             'UPDATE inquiries SET status = "rejected", rejection_reason = ?, updated_at = NOW() WHERE id = ?',
             [rejection_reason, inquiryId]
         );
+
+        // Mark corresponding unread inquiry notification as read
+        try {
+            await pool.query(
+                `UPDATE notifications
+                 SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
+                 WHERE user_id = ? AND related_entity_type = 'inquiry' AND related_entity_id = ? AND is_read = FALSE`,
+                [builderId, inquiryId]
+            );
+        } catch (notifErr) {
+            console.error('Reject inquiry markRead error (non-fatal):', notifErr.message);
+        }
 
         res.json({
             success: true,

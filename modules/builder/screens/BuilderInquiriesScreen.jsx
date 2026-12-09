@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
     View,
     Text,
@@ -10,6 +10,7 @@ import {
     StatusBar,
     Alert,
     Platform,
+    RefreshControl,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -18,51 +19,91 @@ import {
     X,
     MessageSquare,
     User,
-    Building2,
-    Clock
+    Briefcase,
+    Clock,
+    MapPin,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { useNotifications } from '../../../context/NotificationsContext';
 
 export default function BuilderInquiriesScreen({ navigation, onBack }) {
+    const { refreshUnreadCount } = useNotifications();
     const [inquiries, setInquiries] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [processingId, setProcessingId] = useState(null);
+    const [refreshing, setRefreshing] = useState(false);
+    const [processingKey, setProcessingKey] = useState(null);
 
-    useEffect(() => {
-        fetchInquiries();
-    }, []);
-
-    const fetchInquiries = async () => {
+    const fetchInquiries = useCallback(async ({ silent = false } = {}) => {
         try {
-            setLoading(true);
+            if (!silent) setLoading(true);
             const token = await AsyncStorage.getItem('authToken');
             if (!token) return;
 
-            const response = await fetch(`${API_BASE_URL}/inquiries/builder?status=pending`, {
-                method: 'GET',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json',
-                },
-            });
+            const headers = {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json',
+            };
 
-            const data = await response.json();
-            if (response.ok && data.success) {
-                setInquiries(data.inquiries || []);
-            } else {
-                Alert.alert('Error', data.message || 'Failed to fetch inquiries');
+            const [inqRes, reqRes] = await Promise.allSettled([
+                fetch(`${API_BASE_URL}/inquiries/builder?status=pending`, { method: 'GET', headers }),
+                fetch(`${API_BASE_URL}/property-requests/builder?status=pending`, { method: 'GET', headers }),
+            ]);
+
+            const combined = [];
+
+            if (inqRes.status === 'fulfilled' && inqRes.value.ok) {
+                const inqData = await inqRes.value.json().catch(() => null);
+                if (inqData?.success && Array.isArray(inqData.inquiries)) {
+                    inqData.inquiries.forEach((inv) => {
+                        combined.push({ ...inv, itemType: 'inquiry', uniqueKey: `inquiry-${inv.id}` });
+                    });
+                }
             }
+
+            if (reqRes.status === 'fulfilled' && reqRes.value.ok) {
+                const reqData = await reqRes.value.json().catch(() => null);
+                if (reqData?.success && Array.isArray(reqData.requests)) {
+                    reqData.requests.forEach((reqItem) => {
+                        combined.push({ ...reqItem, itemType: 'agent_request', uniqueKey: `agent-${reqItem.id}` });
+                    });
+                }
+            }
+
+            combined.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+            setInquiries((prev) => {
+                // Keep locally-accepted inquiries that have a View Chat button visible in this session
+                const acceptedLocal = prev.filter((item) => item.itemType === 'inquiry' && item.status === 'accepted');
+                const existingKeys = new Set(combined.map((item) => item.uniqueKey));
+                const extras = acceptedLocal.filter((item) => !existingKeys.has(item.uniqueKey));
+                return [...extras, ...combined];
+            });
         } catch (err) {
             console.error('Fetch inquiries error:', err);
-            Alert.alert('Error', 'Failed to connect to server');
+            if (!silent) Alert.alert('Error', 'Failed to connect to server');
         } finally {
-            setLoading(false);
+            if (!silent) setLoading(false);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        fetchInquiries({ silent: false });
+        const interval = setInterval(() => {
+            fetchInquiries({ silent: true });
+            refreshUnreadCount();
+        }, 12000);
+        return () => clearInterval(interval);
+    }, [fetchInquiries, refreshUnreadCount]);
+
+    const onRefresh = useCallback(async () => {
+        setRefreshing(true);
+        await Promise.all([fetchInquiries({ silent: true }), refreshUnreadCount()]);
+        setRefreshing(false);
+    }, [fetchInquiries, refreshUnreadCount]);
 
     const handleAction = async (inquiryId, action) => {
+        const key = `inquiry-${inquiryId}`;
         try {
-            setProcessingId(inquiryId);
+            setProcessingKey(key);
             const token = await AsyncStorage.getItem('authToken');
             const response = await fetch(`${API_BASE_URL}/inquiries/${inquiryId}/${action}`, {
                 method: 'PUT',
@@ -75,16 +116,15 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
             const data = await response.json();
             if (response.ok && data.success) {
                 if (action === 'accept') {
-                    // Update local state to show "View Chat"
                     setInquiries(prev => prev.map(inv =>
-                        inv.id === inquiryId ? { ...inv, status: 'accepted', chat_id: data.chat_id } : inv
+                        inv.uniqueKey === key ? { ...inv, status: 'accepted', chat_id: data.chat_id } : inv
                     ));
                     Alert.alert('Success', 'Inquiry accepted! You can now chat with the user.');
                 } else {
-                    // Remove from list if rejected
-                    setInquiries(prev => prev.filter(inv => inv.id !== inquiryId));
+                    setInquiries(prev => prev.filter(inv => inv.uniqueKey !== key));
                     Alert.alert('Success', 'Inquiry rejected');
                 }
+                refreshUnreadCount();
             } else {
                 Alert.alert('Error', data.message || `Failed to ${action} inquiry`);
             }
@@ -92,7 +132,44 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
             console.error(`${action} inquiry error:`, error);
             Alert.alert('Error', `Failed to ${action} inquiry`);
         } finally {
-            setProcessingId(null);
+            setProcessingKey(null);
+        }
+    };
+
+    const handleAgentRequestAction = async (requestId, action) => {
+        const key = `agent-${requestId}`;
+        try {
+            setProcessingKey(key);
+            const token = await AsyncStorage.getItem('authToken');
+            const response = await fetch(`${API_BASE_URL}/property-requests/${requestId}/${action}`, {
+                method: 'PUT',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json',
+                },
+                body: action === 'reject'
+                    ? JSON.stringify({ rejection_reason: 'Disapproved by builder' })
+                    : undefined,
+            });
+
+            const data = await response.json();
+            if (response.ok && data.success) {
+                setInquiries(prev => prev.filter(inv => inv.uniqueKey !== key));
+                Alert.alert(
+                    'Success',
+                    action === 'approve'
+                        ? 'Agent property listing approved and is now active.'
+                        : 'Agent request rejected.'
+                );
+                refreshUnreadCount();
+            } else {
+                Alert.alert('Error', data.message || `Failed to ${action} request`);
+            }
+        } catch (error) {
+            console.error(`${action} agent request error:`, error);
+            Alert.alert('Error', `Failed to ${action} agent request`);
+        } finally {
+            setProcessingKey(null);
         }
     };
 
@@ -122,70 +199,163 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                 <View style={{ width: 40 }} />
             </View>
 
-            <ScrollView contentContainerStyle={styles.scrollContent}>
+            <ScrollView
+                contentContainerStyle={styles.scrollContent}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={onRefresh}
+                        colors={['#2D6A4F']}
+                        tintColor="#2D6A4F"
+                    />
+                }
+            >
                 {inquiries.length === 0 ? (
                     <View style={styles.emptyState}>
                         <MessageSquare size={64} color="#D1D5DB" strokeWidth={1} />
                         <Text style={styles.emptyText}>No pending inquiries</Text>
                     </View>
                 ) : (
-                    inquiries.map((inquiry) => (
-                        <View key={inquiry.id} style={styles.card}>
-                            <View style={styles.cardMain}>
-                                <Image
-                                    source={{ uri: getImageUrl(inquiry.property_images?.[0] || inquiry.property_image) || DEFAULT_PROPERTY_IMAGE }}
-                                    style={styles.propertyImage}
-                                />
-                                <View style={styles.cardInfo}>
-                                    <Text style={styles.propertyTitle}>{inquiry.property_title}</Text>
-                                    <View style={styles.userRow}>
-                                        <User size={14} color="#6B7280" />
-                                        <Text style={styles.userName}>{inquiry.user_name}</Text>
-                                    </View>
-                                    <Text style={styles.message} numberOfLines={2}>
-                                        "{inquiry.initial_message}"
-                                    </Text>
-                                    <View style={styles.timeRow}>
-                                        <Clock size={12} color="#9CA3AF" />
-                                        <Text style={styles.timeText}>
-                                            {new Date(inquiry.created_at).toLocaleDateString()}
+                    inquiries.map((inquiry) => {
+                        const isAgentReq = inquiry.itemType === 'agent_request';
+                        const isBusy = processingKey === inquiry.uniqueKey;
+                        const imageUrl = isAgentReq
+                            ? getImageUrl(inquiry.property_image) || DEFAULT_PROPERTY_IMAGE
+                            : getImageUrl(inquiry.property_images?.[0] || inquiry.property_image) || DEFAULT_PROPERTY_IMAGE;
+                        const locationLabel = [inquiry.property_city, inquiry.property_state].filter(Boolean).join(', ');
+                        const formattedPrice =
+                            inquiry.property_price != null && inquiry.property_price !== ''
+                                ? `₹${Number(inquiry.property_price).toLocaleString('en-IN')}`
+                                : null;
+
+                        return (
+                            <View key={inquiry.uniqueKey} style={styles.card}>
+                                <TouchableOpacity
+                                    activeOpacity={isAgentReq ? 0.75 : 1}
+                                    disabled={!isAgentReq}
+                                    onPress={() =>
+                                        isAgentReq &&
+                                        navigation.navigate('builderRequestDetail', { requestId: inquiry.id })
+                                    }
+                                    style={styles.cardMain}
+                                >
+                                    <Image
+                                        source={{ uri: imageUrl }}
+                                        style={styles.propertyImage}
+                                    />
+                                    <View style={styles.cardInfo}>
+                                        <View style={styles.badgeRow}>
+                                            <View
+                                                style={[
+                                                    styles.sourceBadge,
+                                                    isAgentReq ? styles.agentBadge : styles.buyerBadge,
+                                                ]}
+                                            >
+                                                <Text
+                                                    style={[
+                                                        styles.sourceBadgeText,
+                                                        isAgentReq ? styles.agentBadgeText : styles.buyerBadgeText,
+                                                    ]}
+                                                >
+                                                    {isAgentReq ? 'Agent Request' : 'Buyer Inquiry'}
+                                                </Text>
+                                            </View>
+                                            {formattedPrice && (
+                                                <Text style={styles.priceBadge}>{formattedPrice}</Text>
+                                            )}
+                                        </View>
+
+                                        <Text style={styles.propertyTitle} numberOfLines={1}>
+                                            {inquiry.property_title}
                                         </Text>
+
+                                        <View style={styles.userRow}>
+                                            {isAgentReq ? (
+                                                <Briefcase size={14} color="#2D6A4F" />
+                                            ) : (
+                                                <User size={14} color="#6B7280" />
+                                            )}
+                                            <Text style={styles.userName} numberOfLines={1}>
+                                                {isAgentReq
+                                                    ? `${inquiry.agent_name || 'Agent'}${
+                                                          inquiry.agent_phone ? ` · ${inquiry.agent_phone}` : ''
+                                                      }`
+                                                    : inquiry.user_name}
+                                            </Text>
+                                        </View>
+
+                                        {isAgentReq && inquiry.agent_email ? (
+                                            <Text style={styles.agentMeta} numberOfLines={1}>
+                                                {inquiry.agent_email}
+                                            </Text>
+                                        ) : null}
+
+                                        <Text style={styles.message} numberOfLines={2}>
+                                            {isAgentReq
+                                                ? 'Submitted property listing for your approval'
+                                                : `"${inquiry.initial_message}"`}
+                                        </Text>
+
+                                        <View style={styles.timeRow}>
+                                            <Clock size={12} color="#9CA3AF" />
+                                            <Text style={styles.timeText}>
+                                                {new Date(inquiry.created_at).toLocaleDateString()}
+                                            </Text>
+                                            {!!locationLabel && (
+                                                <>
+                                                    <MapPin size={12} color="#9CA3AF" style={{ marginLeft: 8 }} />
+                                                    <Text style={styles.timeText} numberOfLines={1}>
+                                                        {locationLabel}
+                                                    </Text>
+                                                </>
+                                            )}
+                                        </View>
                                     </View>
+                                </TouchableOpacity>
+
+                                <View style={styles.cardActions}>
+                                    {!isAgentReq && inquiry.status === 'accepted' ? (
+                                        <TouchableOpacity
+                                            style={styles.chatButton}
+                                            onPress={() => navigateToChat(inquiry.chat_id, inquiry.id)}
+                                        >
+                                            <MessageSquare size={18} color="#FFFFFF" />
+                                            <Text style={styles.chatButtonText}>View Chat</Text>
+                                        </TouchableOpacity>
+                                    ) : (
+                                        <>
+                                            <TouchableOpacity
+                                                style={styles.rejectButton}
+                                                onPress={() =>
+                                                    isAgentReq
+                                                        ? handleAgentRequestAction(inquiry.id, 'reject')
+                                                        : handleAction(inquiry.id, 'reject')
+                                                }
+                                                disabled={isBusy}
+                                            >
+                                                <X size={18} color="#DC2626" />
+                                                <Text style={styles.rejectButtonText}>Reject</Text>
+                                            </TouchableOpacity>
+                                            <TouchableOpacity
+                                                style={styles.acceptButton}
+                                                onPress={() =>
+                                                    isAgentReq
+                                                        ? handleAgentRequestAction(inquiry.id, 'approve')
+                                                        : handleAction(inquiry.id, 'accept')
+                                                }
+                                                disabled={isBusy}
+                                            >
+                                                <Check size={18} color="#FFFFFF" />
+                                                <Text style={styles.acceptButtonText}>
+                                                    {isAgentReq ? 'Approve' : 'Accept'}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        </>
+                                    )}
                                 </View>
                             </View>
-
-                            <View style={styles.cardActions}>
-                                {inquiry.status === 'accepted' ? (
-                                    <TouchableOpacity
-                                        style={styles.chatButton}
-                                        onPress={() => navigateToChat(inquiry.chat_id, inquiry.id)}
-                                    >
-                                        <MessageSquare size={18} color="#FFFFFF" />
-                                        <Text style={styles.chatButtonText}>View Chat</Text>
-                                    </TouchableOpacity>
-                                ) : (
-                                    <>
-                                        <TouchableOpacity
-                                            style={styles.rejectButton}
-                                            onPress={() => handleAction(inquiry.id, 'reject')}
-                                            disabled={processingId === inquiry.id}
-                                        >
-                                            <X size={18} color="#DC2626" />
-                                            <Text style={styles.rejectButtonText}>Reject</Text>
-                                        </TouchableOpacity>
-                                        <TouchableOpacity
-                                            style={styles.acceptButton}
-                                            onPress={() => handleAction(inquiry.id, 'accept')}
-                                            disabled={processingId === inquiry.id}
-                                        >
-                                            <Check size={18} color="#FFFFFF" />
-                                            <Text style={styles.acceptButtonText}>Accept</Text>
-                                        </TouchableOpacity>
-                                    </>
-                                )}
-                            </View>
-                        </View>
-                    ))
+                        );
+                    })
                 )}
             </ScrollView>
         </View>
@@ -226,9 +396,27 @@ const styles = StyleSheet.create({
     cardMain: { flexDirection: 'row', marginBottom: 16 },
     propertyImage: { width: 80, height: 80, borderRadius: 12 },
     cardInfo: { flex: 1, marginLeft: 16 },
+    badgeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginBottom: 6,
+    },
+    sourceBadge: {
+        paddingHorizontal: 8,
+        paddingVertical: 3,
+        borderRadius: 6,
+    },
+    agentBadge: { backgroundColor: '#E8F5ED' },
+    buyerBadge: { backgroundColor: '#EFF6FF' },
+    sourceBadgeText: { fontSize: 11, fontWeight: '700' },
+    agentBadgeText: { color: '#2D6A4F' },
+    buyerBadgeText: { color: '#2563EB' },
+    priceBadge: { fontSize: 13, fontWeight: '700', color: '#2D6A4F' },
     propertyTitle: { fontSize: 16, fontWeight: '700', color: '#111827', marginBottom: 4 },
     userRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
-    userName: { fontSize: 14, color: '#4B5563', fontWeight: '500' },
+    userName: { flex: 1, fontSize: 14, color: '#4B5563', fontWeight: '500' },
+    agentMeta: { fontSize: 12, color: '#6B7280', marginBottom: 4 },
     message: { fontSize: 14, color: '#6B7280', fontStyle: 'italic', marginBottom: 8 },
     timeRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     timeText: { fontSize: 12, color: '#9CA3AF' },

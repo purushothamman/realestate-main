@@ -27,6 +27,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, getImageUrl } from '../../../utils/api';
+import { useNotifications } from '../../../context/NotificationsContext';
 import {
   View, Text, TextInput, StyleSheet, TouchableOpacity,
   FlatList, ScrollView, Image, Modal, Alert,
@@ -1518,6 +1519,7 @@ const menu = StyleSheet.create({
    ROOT EXPORT  — wires list ↔ detail
 ══════════════════════════════════════════════════════════ */
 export default function BuilderNotificationsScreen({ navigation, onBack }) {
+  const { setUnreadCount, refreshUnreadCount, markNotificationRead, markAllNotificationsRead } = useNotifications();
   const [notifs, setNotifs] = useState([]);
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1553,26 +1555,25 @@ export default function BuilderNotificationsScreen({ navigation, onBack }) {
           submission: null,
         }));
         setNotifs(mapped);
+        const computedUnread =
+          typeof data.unreadCount === 'number'
+            ? data.unreadCount
+            : mapped.filter((n) => !n.read).length;
+        setUnreadCount(computedUnread);
       }
     } catch (err) {
       console.error('fetchNotifications error:', err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setUnreadCount]);
 
   useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
 
   const openDetail = useCallback(async (notif) => {
-    try {
-      const token = await AsyncStorage.getItem('authToken');
-      if (token) {
-        fetch(`${API_BASE_URL}/notifications/${notif.id}/read`, {
-          method: 'PATCH',
-          headers: { 'Authorization': `Bearer ${token}` },
-        }).catch(() => { });
-      }
-    } catch (_) { }
+    if (!notif.read) {
+      markNotificationRead(notif.id, { wasUnread: true });
+    }
     setNotifs(p => p.map(n => n.id === notif.id ? { ...n, read: true } : n));
 
     let enriched = { ...notif, read: true };
@@ -1677,30 +1678,61 @@ export default function BuilderNotificationsScreen({ navigation, onBack }) {
       } catch (err) {
         console.error('Failed to fetch hire response details:', err);
       }
+    } else if (notif.type === 'user_inquiry') {
+      try {
+        const token = await AsyncStorage.getItem('authToken');
+        if (token) {
+          const resp = await fetch(`${API_BASE_URL}/notifications/${notif.id}/detail`, {
+            headers: { 'Authorization': `Bearer ${token}` },
+          });
+          const data = await resp.json();
+          if (data.success && data.detail) {
+            const d = data.detail;
+            const rawPropImg = d.property?.image;
+            const propImgUrl = rawPropImg ? getImageUrl(rawPropImg) : null;
+            enriched = {
+              ...enriched,
+              status: d.status || enriched.status,
+              message: d.initialMessage || enriched.message,
+              chatId: d.chatId || null,
+              inquiryId: d.inquiryId || notif.relatedEntityId,
+              sender: d.sender ? {
+                ...enriched.sender,
+                id: d.sender.id,
+                name: d.sender.name || enriched.sender?.name,
+                role: 'Buyer',
+                avatar: d.sender.avatar ? getImageUrl(d.sender.avatar) : null,
+                email: d.sender.email || '',
+                phone: d.sender.phone || '',
+              } : enriched.sender,
+              property: d.property ? {
+                id: d.property.id,
+                name: d.property.title,
+                location: [d.property.address, d.property.city].filter(Boolean).join(', '),
+                type: d.property.type || 'Residential',
+                price: d.property.price,
+                city: d.property.city,
+                image: propImgUrl || 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800',
+              } : enriched.property,
+            };
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch user inquiry details:', err);
+      }
     }
     setSelected(enriched);
-  }, []);
+  }, [markNotificationRead]);
 
   const markAllRead = useCallback(async () => {
     setNotifs(p => p.map(n => ({ ...n, read: true })));
-    try {
-      const token = await AsyncStorage.getItem('authToken');
-      if (token) {
-        for (const n of notifs) {
-          if (!n.read) {
-            fetch(`${API_BASE_URL}/notifications/${n.id}/read`, {
-              method: 'PATCH',
-              headers: { 'Authorization': `Bearer ${token}` },
-            }).catch(() => { });
-          }
-        }
-      }
-    } catch (_) { }
-  }, [notifs]);
+    await markAllNotificationsRead();
+  }, [markAllNotificationsRead]);
 
   const handleAction = useCallback((id, newStatus) => {
-    setNotifs(p => p.map(n => n.id === id ? { ...n, status: newStatus } : n));
-  }, []);
+    setNotifs(p => p.map(n => n.id === id ? { ...n, status: newStatus, read: true } : n));
+    refreshUnreadCount();
+  }, [refreshUnreadCount]);
 
   if (loading) {
     return (

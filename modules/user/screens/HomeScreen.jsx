@@ -36,6 +36,8 @@ import {
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
 import { useFavorites } from '../../../context/FavoritesContext';
 import { useUser } from '../../../context/UserContext';
+import { useNotifications } from '../../../context/NotificationsContext';
+import NotificationRequestPopup from '../../../components/NotificationRequestPopup';
 
 
 
@@ -82,6 +84,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
   const { user: contextUser, profileImageUrl, refreshUser } = useUser();
   const activeUser = contextUser || user;
   const { isFavorited, toggleFavorite: toggleFavoriteContext, refreshFavorites, favoriteCount } = useFavorites();
+  const { unreadCount, refreshUnreadCount, activePopup, dismissPopup } = useNotifications();
 
   // Data State
   const [properties, setProperties] = useState([]);
@@ -261,6 +264,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
         fetchProperties(authToken),
         refreshFavorites(),
         refreshUser(),
+        refreshUnreadCount(),
         // fetchUserStats(authToken, user.id),
         // fetchNotifications(authToken, user.id),
         // fetchMessages(authToken, user.id),
@@ -270,7 +274,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
     } finally {
       setIsRefreshing(false);
     }
-  }, [authToken, user, refreshFavorites, refreshUser]);
+  }, [authToken, user, refreshFavorites, refreshUser, refreshUnreadCount]);
 
   // Toggle Favorite (backed by shared FavoritesContext)
   const toggleFavorite = async (propertyId) => {
@@ -433,25 +437,38 @@ export default function HomeScreen({ navigation, onProfilePress }) {
           </Animated.View>
         </View>
         <View style={styles.headerRight}>
-          <TouchableOpacity
-            style={styles.notificationButton}
-            onPress={() => {
-              const role = activeUser?.role;
-              if (role === 'agent') navigation.navigate('agentNotifications');
-              else if (role === 'builder') navigation.navigate('builderNotifications');
-              else navigation.navigate('buyerNotifications');
-            }}
-          >
-            <Bell color="#374151" size={20} strokeWidth={2} />
+          <View style={styles.bellWrapper}>
+            <TouchableOpacity
+              style={styles.notificationButton}
+              onPress={() => {
+                dismissPopup();
+                const role = activeUser?.role;
+                if (role === 'agent') navigation.navigate('agentNotifications');
+                else if (role === 'builder') navigation.navigate('builderNotifications');
+                else navigation.navigate('buyerNotifications');
+              }}
+            >
+              <Bell color="#374151" size={20} strokeWidth={2} />
 
-            {notifications.length > 0 && (
-              <View style={styles.notificationBadge}>
-                <Text style={styles.notificationBadgeText}>
-                  {notifications.length}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
+              {unreadCount > 0 && !activePopup && (
+                <View style={styles.notificationBadge}>
+                  <Text style={styles.notificationBadgeText}>
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            <NotificationRequestPopup
+              popup={activePopup}
+              onDismiss={dismissPopup}
+              onPress={() => {
+                const role = activeUser?.role;
+                if (role === 'agent') navigation.navigate('agentNotifications');
+                else if (role === 'builder') navigation.navigate('builderNotifications');
+                else navigation.navigate('buyerNotifications');
+              }}
+            />
+          </View>
           <TouchableOpacity
             style={styles.headerAvatarBtn}
             onPress={() => {
@@ -863,6 +880,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingVertical: 12,
+    zIndex: 30,
+    overflow: 'visible',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
@@ -878,6 +897,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 16,
+    zIndex: 40,
+  },
+  bellWrapper: {
+    position: 'relative',
+    alignItems: 'center',
+    zIndex: 50,
   },
   logoBox: {
     width: 34,
