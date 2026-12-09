@@ -47,6 +47,7 @@ const ImageWithFallback = ({ src, alt, style }) => {
 
   return (
     <Image
+      key={src}
       source={{ uri: src }}
       style={style}
       onError={() => setImgError(true)}
@@ -124,6 +125,7 @@ export default function ChatListScreen({ navigation, onBack, route }) {
         console.log("Chats:", data);
 
         // 🔥 MAP backend → UI format & Safety check for unique IDs
+        const fetchVersion = Date.now();
         const seenIds = new Set();
         const formatted = data
           .map(chat => {
@@ -136,7 +138,9 @@ export default function ChatListScreen({ navigation, onBack, route }) {
               lastMessage: chat.last_message || "",
               timestamp: chat.timestamp || "",
               unreadCount: chat.unread || 0,
-              avatar: normalizedImage ? getImageUrl(normalizedImage) : null,
+              avatar: normalizedImage
+                ? getImageUrl(normalizedImage, { cacheBust: fetchVersion })
+                : null,
               online: false
             };
           })

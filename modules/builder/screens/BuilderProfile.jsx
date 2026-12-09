@@ -34,6 +34,7 @@ import {
   ArrowLeft,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
+import { useUser } from '../../../context/UserContext';
 
 const { width, height } = Dimensions.get('window');
 
@@ -54,6 +55,7 @@ const ProfileScreen = ({
   onBack = () => { },
   userData: builderData = {},
 }) => {
+  const { user: contextUser, profileImageUrl } = useUser();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   // Normalize userData stats for builders
@@ -65,6 +67,7 @@ const ProfileScreen = ({
 
   const userData = {
     ...builderData,
+    ...(contextUser || {}),
     stats
   };
 
@@ -167,11 +170,12 @@ const ProfileScreen = ({
           <View style={styles.profileImageContainer}>
             <View style={styles.profileImageWrapper}>
               <Image
-                source={{ uri: getImageUrl(userData.profileImage) || DEFAULT_PROFILE_IMAGE }}
+                key={profileImageUrl || userData.profileImage || 'builder-avatar'}
+                source={{ uri: profileImageUrl || getImageUrl(userData.profileImage) || DEFAULT_PROFILE_IMAGE }}
                 style={styles.profileImage}
               />
             </View>
-            <TouchableOpacity style={styles.cameraButton}>
+            <TouchableOpacity style={styles.cameraButton} onPress={onEditProfile}>
               <Camera size={isSmallDevice ? 14 : 16} color="#2D6A4F" />
             </TouchableOpacity>
           </View>

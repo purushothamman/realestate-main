@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE, DEFAULT_PROPERTY_IMAGE, uploadFile } from '../../../utils/api';
+import { useUser } from '../../../context/UserContext';
 import {
     Home,
     BookOpen,
@@ -48,6 +49,7 @@ import * as ImagePicker from 'expo-image-picker';
 const { width } = Dimensions.get('window');
 
 export default function EditProfile({ navigation, onBack, userData, onUpdate }) {
+    const { refreshUser } = useUser();
     const [coverImage, setCoverImage] = useState(
         'https://images.unsplash.com/photo-1497366216548-37526070297c?w=800&h=300&fit=crop'
     );
@@ -186,7 +188,8 @@ export default function EditProfile({ navigation, onBack, userData, onUpdate }) 
 
             if (response.ok) {
                 setShowSuccess(true);
-                if (onUpdate) await onUpdate(); // Refresh global user data
+                const refreshed = await refreshUser({ bustCache: true });
+                if (!refreshed && onUpdate) await onUpdate();
                 setTimeout(() => setShowSuccess(false), 3000);
             } else {
                 Alert.alert('Error', result.message || 'Failed to update profile');

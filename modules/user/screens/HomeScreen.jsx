@@ -33,12 +33,13 @@ import {
 } from 'lucide-react-native';
 
 // Import UserNavigator component
-import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
 import { useFavorites } from '../../../context/FavoritesContext';
+import { useUser } from '../../../context/UserContext';
 
 
 
-export default function HomeScreen({ navigation }) {
+export default function HomeScreen({ navigation, onProfilePress }) {
   // Scroll-driven header animation
   const scrollY = useRef(new Animated.Value(0)).current;
 
@@ -78,6 +79,8 @@ export default function HomeScreen({ navigation }) {
   // User State
   const [user, setUser] = useState(null);
   const [authToken, setAuthToken] = useState(null);
+  const { user: contextUser, profileImageUrl, refreshUser } = useUser();
+  const activeUser = contextUser || user;
   const { isFavorited, toggleFavorite: toggleFavoriteContext, refreshFavorites, favoriteCount } = useFavorites();
 
   // Data State
@@ -257,6 +260,7 @@ export default function HomeScreen({ navigation }) {
       await Promise.all([
         fetchProperties(authToken),
         refreshFavorites(),
+        refreshUser(),
         // fetchUserStats(authToken, user.id),
         // fetchNotifications(authToken, user.id),
         // fetchMessages(authToken, user.id),
@@ -266,7 +270,7 @@ export default function HomeScreen({ navigation }) {
     } finally {
       setIsRefreshing(false);
     }
-  }, [authToken, user, refreshFavorites]);
+  }, [authToken, user, refreshFavorites, refreshUser]);
 
   // Toggle Favorite (backed by shared FavoritesContext)
   const toggleFavorite = async (propertyId) => {
@@ -432,7 +436,7 @@ export default function HomeScreen({ navigation }) {
           <TouchableOpacity
             style={styles.notificationButton}
             onPress={() => {
-              const role = user?.role;
+              const role = activeUser?.role;
               if (role === 'agent') navigation.navigate('agentNotifications');
               else if (role === 'builder') navigation.navigate('builderNotifications');
               else navigation.navigate('buyerNotifications');
@@ -447,6 +451,20 @@ export default function HomeScreen({ navigation }) {
                 </Text>
               </View>
             )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.headerAvatarBtn}
+            onPress={() => {
+              if (onProfilePress) onProfilePress();
+              else navigation?.navigate?.('profile');
+            }}
+            activeOpacity={0.8}
+          >
+            <Image
+              key={profileImageUrl || activeUser?.profileImage || 'home-avatar'}
+              source={{ uri: profileImageUrl || getImageUrl(activeUser?.profileImage) || DEFAULT_PROFILE_IMAGE }}
+              style={styles.headerAvatarImage}
+            />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.logoutButton}
@@ -489,7 +507,7 @@ export default function HomeScreen({ navigation }) {
             <View style={styles.heroOverlay} />
             <View style={styles.heroTextContainer}>
               <Text style={styles.heroTitle}>
-                Welcome Back, {user?.name || 'User'}
+                Welcome Back, {activeUser?.name || 'User'}
               </Text>
               <Text style={styles.heroSubtitle}>
                 Find your dream home from {properties.length}+ properties
@@ -876,6 +894,19 @@ const styles = StyleSheet.create({
   },
   logoutButton: {
     padding: 4,
+  },
+  headerAvatarBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: '#2D6A4F',
+    backgroundColor: '#E5E7EB',
+  },
+  headerAvatarImage: {
+    width: '100%',
+    height: '100%',
   },
   notificationButton: {
     position: 'relative',

@@ -125,12 +125,12 @@ const isInitialEnquiryMessage = (msg, index, chatContext) => {
 
 // ─── Sub-Components ───────────────────────────────────────────────────────────
 
-const HeaderAvatar = ({ src, name }) => {
+const HeaderAvatar = ({ src, name, cacheBust }) => {
   const [imgError, setImgError] = useState(false);
   const resolvedUri = useMemo(() => {
     const cleaned = typeof src === 'string' ? src.trim() : src;
-    return cleaned ? getImageUrl(cleaned) : null;
-  }, [src]);
+    return cleaned ? getImageUrl(cleaned, cacheBust ? { cacheBust } : undefined) : null;
+  }, [src, cacheBust]);
 
   useEffect(() => {
     setImgError(false);
@@ -147,6 +147,7 @@ const HeaderAvatar = ({ src, name }) => {
 
   return (
     <Image
+      key={resolvedUri}
       source={{ uri: resolvedUri }}
       style={styles.headerAvatar}
       onError={() => setImgError(true)}
@@ -253,6 +254,11 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [menuVisible, setMenuVisible] = useState(false);
   const [propertyImgError, setPropertyImgError] = useState(false);
+  const [avatarCacheBust, setAvatarCacheBust] = useState(() => Date.now());
+
+  useEffect(() => {
+    setAvatarCacheBust(Date.now());
+  }, [chatId]);
 
   const scrollViewRef = useRef(null);
   const inputRef = useRef(null);
@@ -549,7 +555,11 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
           </TouchableOpacity>
 
           <View style={styles.headerProfile}>
-            <HeaderAvatar src={chatContext?.other_user_image} name={otherPartyName} />
+            <HeaderAvatar
+              src={chatContext?.other_user_image}
+              name={otherPartyName}
+              cacheBust={avatarCacheBust}
+            />
             <View style={styles.headerTextWrap}>
               <Text style={styles.headerName} numberOfLines={1}>
                 {otherPartyName}

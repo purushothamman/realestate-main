@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, DEFAULT_PROFILE_IMAGE } from '../../utils/api';
+import { useUser } from '../../context/UserContext';
 import {
     View,
     Text,
@@ -126,6 +127,7 @@ const AnimatedKPICard = ({ icon, label, value, trend, trendValue, color, delay =
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 const AgentDashboard = ({ navigation, route }) => {
+    const { profileImageUrl } = useUser();
     const { width, height } = useWindowDimensions();
     const deviceType = getDeviceType(width);
     const isTabletOrDesktop = deviceType === 'tablet' || deviceType === 'desktop';
@@ -376,7 +378,8 @@ const AgentDashboard = ({ navigation, route }) => {
                     >
                         <View style={styles.agentAvatarContainer}>
                             <Image
-                                source={{ uri: getImageUrl(agentData?.avatar) || DEFAULT_PROFILE_IMAGE }}
+                                key={profileImageUrl || agentData?.avatar || 'agent-avatar'}
+                                source={{ uri: profileImageUrl || getImageUrl(agentData?.avatar) || DEFAULT_PROFILE_IMAGE }}
                                 style={[styles.agentAvatar, { width: rs(68), height: rs(68), borderRadius: rs(34) }]}
                             />
                             <View style={[styles.onlineIndicator, { width: rs(14), height: rs(14), borderRadius: rs(7) }]} />

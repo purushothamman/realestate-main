@@ -43,6 +43,7 @@ import {
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE, uploadFile } from '../../../utils/api';
+import { useUser } from '../../../context/UserContext';
 import { useFocusEffect } from '@react-navigation/native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -54,6 +55,7 @@ const { width } = Dimensions.get('window');
  * Handles 'user', 'builder', and 'agent' roles dynamically.
  */
 export default function EditScreen({ navigation, onBack, userData, onUpdate }) {
+    const { refreshUser, avatarVersion } = useUser();
     const role = userData?.role || 'user';
     const scrollRef = useRef(null);
     const inputRefs = useRef({});
@@ -223,7 +225,13 @@ export default function EditScreen({ navigation, onBack, userData, onUpdate }) {
 
             if (response.ok) {
                 setShowSuccess(true);
-                if (onUpdate) await onUpdate(); // Signal App.jsx to refresh user data
+                const refreshed = await refreshUser({ bustCache: true });
+                if (refreshed?.profileImage) {
+                    setFormData(prev => ({ ...prev, profileImage: refreshed.profileImage }));
+                    setLogoImage(getImageUrl(refreshed.profileImage));
+                } else if (onUpdate) {
+                    await onUpdate();
+                }
                 setTimeout(() => {
                     setShowSuccess(false);
                     // Optionally go back after successful save
@@ -508,6 +516,7 @@ export default function EditScreen({ navigation, onBack, userData, onUpdate }) {
                         <View style={styles.profileSectionCompact}>
                             <View style={styles.imageContainerCompact}>
                                 <Image
+                                    key={typeof logoImage === 'string' ? `${logoImage}-${avatarVersion}` : 'logo-compact'}
                                     source={typeof logoImage === 'string' ? { uri: logoImage } : logoImage}
                                     style={styles.profileImage}
                                 />
@@ -521,6 +530,7 @@ export default function EditScreen({ navigation, onBack, userData, onUpdate }) {
                         <View style={styles.profileSection}>
                             <View style={styles.imageContainer}>
                                 <Image
+                                    key={typeof logoImage === 'string' ? `${logoImage}-${avatarVersion}` : 'logo-full'}
                                     source={typeof logoImage === 'string' ? { uri: logoImage } : logoImage}
                                     style={styles.profileImage}
                                 />

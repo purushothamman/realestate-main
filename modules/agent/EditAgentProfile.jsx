@@ -18,6 +18,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE, uploadFile } from '../../utils/api';
+import { useUser } from '../../context/UserContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -54,6 +55,7 @@ const StarRow = ({ count = 5, size = 12 }) => (
 //  EDIT PROFILE SCREEN
 // ════════════════════════════════════════════════════════════
 const EditProfileScreen = ({ onBack, userData, onUpdate }) => {
+    const { refreshUser } = useUser();
     const [form, setForm] = useState({
         firstName: userData?.name?.split(' ')[0] || '',
         lastName: userData?.name?.split(' ').slice(1).join(' ') || '',
@@ -176,7 +178,8 @@ const EditProfileScreen = ({ onBack, userData, onUpdate }) => {
 
             if (response.ok) {
                 Alert.alert('Profile Updated', 'Your profile has been saved successfully!');
-                if (onUpdate) await onUpdate(); // Refresh global user data
+                const refreshed = await refreshUser({ bustCache: true });
+                if (!refreshed && onUpdate) await onUpdate();
                 if (onBack) onBack();
             } else {
                 Alert.alert('Error', result.message || 'Failed to update profile');

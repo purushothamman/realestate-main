@@ -19,14 +19,42 @@ const isPrivateNetworkUrl = (url) => {
 //     : envUrl;
 export const API_BASE_URL = envUrl;
 
+// Tracks a cache-busting version for server-hosted profile images (which are overwritten
+// in place as .../profile.jpg on the backend).
+let profileImageVersion = Date.now();
+
+export const getProfileImageVersion = () => profileImageVersion;
+
+export const bumpProfileImageVersion = () => {
+    profileImageVersion = Date.now();
+    return profileImageVersion;
+};
+
+const appendCacheBuster = (url, version) => {
+    if (!url || !version) return url;
+    if (url.startsWith('file://') || url.startsWith('content://') || url.startsWith('data:')) {
+        return url;
+    }
+    const separator = url.includes('?') ? '&' : '?';
+    return `${url}${separator}v=${version}`;
+};
+
 /**
  * Resolves a profile/property image URL from the database value.
  * - Strips known server origins from old absolute URLs (fixes APK http:// blocking)
  * - If a relative path, prepends the server base URL (no /api suffix).
  * - If already a full external URL (e.g. unsplash), returns as-is.
+ * - Automatically appends a cache-busting query param for `/images_rs/profiles/`
+ *   paths (or whenever `options.cacheBust` is passed) so overwritten `profile.jpg`
+ *   files refresh immediately in React Native's native image cache.
  */
-export const getImageUrl = (dbPath) => {
+export const getImageUrl = (dbPath, options = {}) => {
     if (!dbPath) return null;
+
+    if (typeof dbPath === 'string') {
+        dbPath = dbPath.trim();
+        if (!dbPath) return null;
+    }
 
     // Normalize: strip any known server origins to convert old absolute URLs to relative paths
     // This fixes property images stored as http://host/images_rs/... which Android blocks
@@ -35,7 +63,8 @@ export const getImageUrl = (dbPath) => {
             .replace(/^https?:\/\/realestate\.careeradvancement\.in/, '')
             .replace(/^https?:\/\/72\.61\.225\.120:\d+/, '')
             .replace(/^https?:\/\/localhost:\d+/, '')
-            .replace(/^https?:\/\/192\.168\.\d+\.\d+:\d+/, '');
+            .replace(/^https?:\/\/192\.168\.\d+\.\d+:\d+/, '')
+            .replace(/^https?:\/\/10\.\d+\.\d+\.\d+:\d+/, '');
     }
 
     // If it's a full external URL (e.g. unsplash) or local URI, return as-is
@@ -45,7 +74,7 @@ export const getImageUrl = (dbPath) => {
         dbPath.startsWith('file://') ||
         dbPath.startsWith('content://')
     )) {
-        return dbPath;
+        return options.cacheBust ? appendCacheBuster(dbPath, options.cacheBust) : dbPath;
     }
 
     // Ensure we have a clean base URL (no /api trailing)
@@ -55,8 +84,11 @@ export const getImageUrl = (dbPath) => {
 
     // Ensure dbPath starts with a slash
     const normalizedPath = dbPath.startsWith('/') ? dbPath : `/${dbPath}`;
+    const fullUrl = `${baseUrl}${normalizedPath}`;
 
-    return `${baseUrl}${normalizedPath}`;
+    const isProfilePath = normalizedPath.includes('/images_rs/profiles/');
+    const version = options.cacheBust ?? (isProfilePath ? profileImageVersion : null);
+    return version ? appendCacheBuster(fullUrl, version) : fullUrl;
 };
 
 export const DEFAULT_PROPERTY_IMAGE = 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800';

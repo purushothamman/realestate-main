@@ -46,6 +46,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
+import { useUser } from '../../../context/UserContext';
 
 
 const { width, height } = Dimensions.get('window');
@@ -86,17 +87,19 @@ const ProfileScreen = ({
   navigation,
   userData: initialUserData = null,
 }) => {
+  const { user: contextUser, profileImageUrl, refreshUser } = useUser();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const [userData, setUserData] = useState(initialUserData);
-  const [isLoading, setIsLoading] = useState(!initialUserData);
+  const [localUserData, setLocalUserData] = useState(initialUserData);
+  const userData = contextUser || localUserData || initialUserData;
+  const [isLoading, setIsLoading] = useState(!userData);
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    if (initialUserData) {
-      setUserData(initialUserData);
+    if (contextUser || initialUserData) {
+      setLocalUserData(contextUser || initialUserData);
       setIsLoading(false);
     }
-  }, [initialUserData]);
+  }, [contextUser, initialUserData]);
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(30)).current;
@@ -119,28 +122,17 @@ const ProfileScreen = ({
     ]).start();
   }, []);
 
-  const loadUserData = async () => {
+  const loadUserData = async ({ bustCache = false } = {}) => {
     try {
       const userStr = await AsyncStorage.getItem('user');
-      const token = await AsyncStorage.getItem('authToken');
-
-      if (userStr) {
-        setUserData(JSON.parse(userStr));
+      if (userStr && !contextUser) {
+        setLocalUserData(JSON.parse(userStr));
         setIsLoading(false);
       }
 
-      if (token) {
-        const response = await fetch(`${API_BASE_URL}/auth/profile`, {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        });
-
-        if (response.ok) {
-          const freshData = await response.json();
-          setUserData(freshData);
-          await AsyncStorage.setItem('user', JSON.stringify(freshData));
-        }
+      const freshData = await refreshUser({ bustCache });
+      if (freshData) {
+        setLocalUserData(freshData);
       }
     } catch (error) {
       console.error('Failed to load user data:', error);
@@ -151,7 +143,7 @@ const ProfileScreen = ({
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadUserData();
+    await loadUserData({ bustCache: true });
     setRefreshing(false);
   };
 
@@ -348,12 +340,13 @@ const ProfileScreen = ({
             <View style={styles.profileImageContainer}>
               <View style={styles.profileImageWrapper}>
                 <Image
-                  source={{ uri: getImageUrl(userData.profileImage) || DEFAULT_PROFILE_IMAGE }}
+                  key={profileImageUrl || userData.profileImage || 'default-avatar'}
+                  source={{ uri: profileImageUrl || getImageUrl(userData.profileImage) || DEFAULT_PROFILE_IMAGE }}
                   style={styles.profileImage}
                 />
                 <View style={styles.onlineIndicator} />
               </View>
-              <TouchableOpacity style={styles.cameraButton} activeOpacity={0.8}>
+              <TouchableOpacity style={styles.cameraButton} onPress={onEditProfile} activeOpacity={0.8}>
                 <Camera size={isSmallDevice ? 11 : 13} color="#2D6A4F" strokeWidth={2.5} />
               </TouchableOpacity>
             </View>
