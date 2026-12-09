@@ -50,6 +50,7 @@ import {
     ChevronRight,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { useFavorites } from '../../../context/FavoritesContext';
 
 // ─── Responsive Helpers ──────────────────────────────────────────────────────
 
@@ -120,7 +121,7 @@ const SpecCard = ({ icon, label, value }) => {
 
 // ─── Image Gallery ────────────────────────────────────────────────────────────
 
-const ImageGallery = ({ images, heroHeight, horizontalPad, isTablet, onBack, isSaved, setIsSaved }) => {
+const ImageGallery = ({ images, heroHeight, horizontalPad, isTablet, onBack, isSaved, onToggleSave }) => {
     const [currentIndex, setCurrentIndex] = useState(0);
     const flatListRef = useRef(null);
     const { width } = useWindowDimensions();
@@ -203,7 +204,7 @@ const ImageGallery = ({ images, heroHeight, horizontalPad, isTablet, onBack, isS
                 <View style={styles.navRight}>
                     <TouchableOpacity
                         style={styles.navButton}
-                        onPress={() => setIsSaved(!isSaved)}
+                        onPress={onToggleSave}
                         activeOpacity={0.8}
                     >
                         <Heart
@@ -277,12 +278,17 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
 
     const horizontalPad = isDesktop ? 48 : isTablet ? 32 : 20;
 
-    const [isSaved, setIsSaved] = useState(false);
+    const { isFavorited, toggleFavorite } = useFavorites();
     const [scrollY] = useState(new Animated.Value(0));
     const fadeAnim = useState(new Animated.Value(0))[0];
     const slideAnim = useState(new Animated.Value(30))[0];
     const [fullProperty, setFullProperty] = useState(route?.params?.property || {});
     const property = fullProperty;
+    const propertyId = property.id || property.property_id;
+    const isSaved = propertyId ? isFavorited(propertyId) : false;
+    const handleToggleFavorite = () => {
+        if (propertyId) toggleFavorite(propertyId);
+    };
     const userRole = user?.role ? String(user.role).toLowerCase() : null;
     const isBuyer = userRole === 'buyer';
     const canEdit = property?.can_edit;
@@ -315,7 +321,6 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
         ]).start();
     }, []);
 
-    const propertyId = property.id || property.property_id;
     const propertyName = property.title || property.name;
     const propertyAddress = [property.address, property.city, property.state]
         .filter(Boolean)
@@ -595,7 +600,7 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                 </Text>
                 <TouchableOpacity
                     style={styles.stickyBackBtn}
-                    onPress={() => setIsSaved(!isSaved)}
+                    onPress={handleToggleFavorite}
                     activeOpacity={0.8}
                 >
                     <Heart
@@ -625,7 +630,7 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                     isTablet={isTablet}
                     onBack={handleBack}
                     isSaved={isSaved}
-                    setIsSaved={setIsSaved}
+                    onToggleSave={handleToggleFavorite}
                 />
 
                 {/* Content */}

@@ -16,6 +16,7 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { API_BASE_URL, getImageUrl } from '../../../utils/api';
+import { useFavorites } from '../../../context/FavoritesContext';
 import {
   Search,
   Home,
@@ -326,7 +327,7 @@ const FilterChip = ({ label, onToggle, isActive, index }) => {
 };
 
 export default function SearchResultsScreen({ navigation, onPropertyClick, onBack }) {
-  const [savedProperties, setSavedProperties] = useState([]);
+  const { isFavorited, toggleFavorite } = useFavorites();
   const [authToken, setAuthToken] = useState(null);
 
   useEffect(() => {
@@ -424,30 +425,7 @@ export default function SearchResultsScreen({ navigation, onPropertyClick, onBac
   };
 
   const toggleSave = async (propertyId) => {
-    if (!authToken) {
-      console.warn('No auth token found, cannot toggle favorite');
-      return;
-    }
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/properties/${propertyId}/favorite`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-        },
-      });
-      const data = await response.json();
-      if (data.success) {
-        setSavedProperties((prev) =>
-          data.isFavorited
-            ? [...prev, propertyId]
-            : prev.filter((id) => id !== propertyId)
-        );
-      }
-    } catch (err) {
-      console.error('Error toggling favorite:', err);
-    }
+    await toggleFavorite(propertyId);
   };
 
   const toggleFilter = (filter) => {
@@ -817,7 +795,7 @@ export default function SearchResultsScreen({ navigation, onPropertyClick, onBac
                 highlights={property.description || property.highlights || ''}
                 imageCount={property.imageCount ?? 1}
                 featured={property.featured ?? false}
-                saved={savedProperties.includes(property.id ?? index)}
+                saved={isFavorited(property.id ?? index)}
                 onToggleSave={() => toggleSave(property.id ?? index)}
                 onQuickView={() => onPropertyClick && onPropertyClick(property)}
               />

@@ -1,6 +1,6 @@
 const express = require("express")
 const router = express.Router()
-const { protect, allow } = require("../middlewares/authMiddleware")
+const { protect, allow, optionalAuth } = require("../middlewares/authMiddleware")
 const property = require("../controllers/propertyController")
 
 console.log("✅ Property routes file loaded");
@@ -38,7 +38,7 @@ router.get("/my-properties", protect,
 
 router.get("/favorites", protect, property.getFavorites);
 
-router.get("/", property.getAllProperties)
+router.get("/", optionalAuth, property.getAllProperties)
 
 router.get("/:id", protect, allow("buyer", "builder", "agent", "admin"), property.getPropertyById)
 

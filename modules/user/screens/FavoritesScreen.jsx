@@ -29,16 +29,21 @@ import {
 } from 'lucide-react-native';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { useFavorites } from '../../../context/FavoritesContext';
 
 const { width } = Dimensions.get('window');
 
 const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
+  const {
+    favorites: favoriteProperties,
+    isLoadingFavorites,
+    refreshFavorites,
+    toggleFavorite,
+  } = useFavorites();
   const [searchQuery, setSearchQuery] = useState('');
-  const [favoriteProperties, setFavoriteProperties] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isInitializing, setIsInitializing] = useState(true);
   const [user, setUser] = useState(null);
-  const [authToken, setAuthToken] = useState(null);
 
   // Animation values
   const [fadeAnims, setFadeAnims] = useState([]);
@@ -55,7 +60,7 @@ const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
 
   const initializeData = async () => {
     try {
-      setIsLoading(true);
+      setIsInitializing(true);
       const token = await AsyncStorage.getItem('authToken');
       const userStr = await AsyncStorage.getItem('user');
 
@@ -64,37 +69,20 @@ const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
         return;
       }
 
-      setAuthToken(token);
       setUser(JSON.parse(userStr));
-      await fetchFavorites(token);
+      await refreshFavorites();
     } catch (err) {
       console.error('Initialization error:', err);
     } finally {
-      setIsLoading(false);
+      setIsInitializing(false);
     }
   };
 
-  const fetchFavorites = async (token) => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/properties/favorites`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-      const data = await response.json();
-      if (data.success) {
-        setFavoriteProperties(data.favorites);
-
-        // Initialize animations for new properties
-        const count = data.favorites.length;
-        setFadeAnims(data.favorites.map(() => new Animated.Value(0)));
-        setSlideAnims(data.favorites.map(() => new Animated.Value(30)));
-        setHeartScales(data.favorites.map(() => new Animated.Value(1)));
-      }
-    } catch (err) {
-      console.error('Fetch favorites error:', err);
-    }
-  };
+  useEffect(() => {
+    setFadeAnims(favoriteProperties.map(() => new Animated.Value(0)));
+    setSlideAnims(favoriteProperties.map(() => new Animated.Value(30)));
+    setHeartScales(favoriteProperties.map(() => new Animated.Value(1)));
+  }, [favoriteProperties.length]);
 
   useEffect(() => {
     // Header fade in
@@ -155,8 +143,8 @@ const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
 
   const filteredProperties = favoriteProperties.filter(
     (property) =>
-      property.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      property.location.toLowerCase().includes(searchQuery.toLowerCase())
+      (property.title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (property.location || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   const getTagColor = (tag) => {
@@ -181,41 +169,27 @@ const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
   };
 
   const handleHeartPress = async (index, propertyId) => {
-    // Heart animation
-    Animated.sequence([
-      Animated.spring(heartScales[index], {
-        toValue: 1.3,
-        tension: 100,
-        friction: 3,
-        useNativeDriver: true,
-      }),
-      Animated.spring(heartScales[index], {
-        toValue: 1,
-        tension: 100,
-        friction: 5,
-        useNativeDriver: true,
-      }),
-    ]).start();
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/properties/${propertyId}/favorite`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-        },
-      });
-      const data = await response.json();
-      if (data.success && !data.isFavorited) {
-        // Remove from list if un-favorited
-        setFavoriteProperties(prev => prev.filter(p => p.id !== propertyId));
-      }
-    } catch (err) {
-      console.error('Toggle favorite error:', err);
+    if (heartScales[index]) {
+      Animated.sequence([
+        Animated.spring(heartScales[index], {
+          toValue: 1.3,
+          tension: 100,
+          friction: 3,
+          useNativeDriver: true,
+        }),
+        Animated.spring(heartScales[index], {
+          toValue: 1,
+          tension: 100,
+          friction: 5,
+          useNativeDriver: true,
+        }),
+      ]).start();
     }
+
+    await toggleFavorite(propertyId);
   };
 
-  if (isLoading) {
+  if (isInitializing && favoriteProperties.length === 0 && isLoadingFavorites) {
     return (
       <View style={[styles.container, { justifyContent: 'center', alignItems: 'center' }]}>
         <ActivityIndicator size="large" color="#2D6A4F" />
@@ -323,8 +297,8 @@ const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
               style={[
                 styles.card,
                 {
-                  opacity: fadeAnims[index],
-                  transform: [{ translateY: slideAnims[index] }],
+                  opacity: fadeAnims[index] ?? 1,
+                  transform: [{ translateY: slideAnims[index] ?? 0 }],
                 },
               ]}
             >
@@ -413,7 +387,7 @@ const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
                 activeOpacity={0.8}
               >
                 <Animated.View
-                  style={{ transform: [{ scale: heartScales[index] }] }}
+                  style={{ transform: [{ scale: heartScales[index] ?? 1 }] }}
                 >
                   <Heart color="#EF4444" size={20} fill="#EF4444" />
                 </Animated.View>

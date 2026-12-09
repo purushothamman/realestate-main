@@ -34,6 +34,7 @@ import {
 
 // Import UserNavigator component
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { useFavorites } from '../../../context/FavoritesContext';
 
 
 
@@ -77,16 +78,16 @@ export default function HomeScreen({ navigation }) {
   // User State
   const [user, setUser] = useState(null);
   const [authToken, setAuthToken] = useState(null);
+  const { isFavorited, toggleFavorite: toggleFavoriteContext, refreshFavorites, favoriteCount } = useFavorites();
 
   // Data State
   const [properties, setProperties] = useState([]);
   const [stats, setStats] = useState({
-    saved: 0,
     viewed: 0,
     new: 0,
   });
 
-  const safeStats = stats || { saved: 0, viewed: 0, new: 0 };
+  const safeStats = stats || { viewed: 0, new: 0 };
   const [notifications, setNotifications] = useState([]);
   const [messages, setMessages] = useState([]);
 
@@ -125,6 +126,7 @@ export default function HomeScreen({ navigation }) {
       // Fetch all initial data
       await Promise.all([
         fetchProperties(token),
+        refreshFavorites(),
         // fetchUserStats(token, userData.id),
         // fetchNotifications(token, userData.id),
         // fetchMessages(token, userData.id),
@@ -254,6 +256,7 @@ export default function HomeScreen({ navigation }) {
     try {
       await Promise.all([
         fetchProperties(authToken),
+        refreshFavorites(),
         // fetchUserStats(authToken, user.id),
         // fetchNotifications(authToken, user.id),
         // fetchMessages(authToken, user.id),
@@ -263,47 +266,11 @@ export default function HomeScreen({ navigation }) {
     } finally {
       setIsRefreshing(false);
     }
-  }, [authToken, user]);
+  }, [authToken, user, refreshFavorites]);
 
-  // Toggle Favorite
+  // Toggle Favorite (backed by shared FavoritesContext)
   const toggleFavorite = async (propertyId) => {
-    try {
-      console.log('❤️ Toggling favorite for property:', propertyId);
-
-      const response = await fetch(`${API_BASE_URL}/properties/${propertyId}/favorite`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to toggle favorite');
-      }
-
-      const data = await response.json();
-      console.log('✅ Favorite toggled:', data.isFavorited);
-
-      // Update local state
-      setProperties(prevProperties =>
-        prevProperties.map(prop =>
-          prop.id === propertyId
-            ? { ...prop, isFavorited: data.isFavorited }
-            : prop
-        )
-      );
-
-      // Update stats
-      setStats(prev => ({
-        ...prev,
-        saved: data.isFavorited ? prev.saved + 1 : prev.saved - 1,
-      }));
-
-    } catch (err) {
-      console.error('❌ Error toggling favorite:', err);
-      Alert.alert('Error', 'Failed to update favorite status');
-    }
+    await toggleFavoriteContext(propertyId);
   };
 
   // Handle Logout
@@ -556,7 +523,7 @@ export default function HomeScreen({ navigation }) {
         <View style={styles.statsContainer}>
           <View style={styles.statBox}>
             <Text style={styles.statLabel}>Saved</Text>
-            <Text style={styles.statValue}>{stats?.saved ?? 0}</Text>
+            <Text style={styles.statValue}>{favoriteCount}</Text>
           </View>
           <View style={styles.statBox}>
             <Text style={styles.statLabel}>Viewed</Text>
@@ -665,10 +632,10 @@ export default function HomeScreen({ navigation }) {
                       }}
                     >
                       <Heart
-                        color={property.isFavorited ? '#EF4444' : '#374151'}
+                        color={isFavorited(property.id) ? '#EF4444' : '#374151'}
                         size={16}
                         strokeWidth={2}
-                        fill={property.isFavorited ? '#EF4444' : 'none'}
+                        fill={isFavorited(property.id) ? '#EF4444' : 'none'}
                       />
                     </TouchableOpacity>
                   </View>

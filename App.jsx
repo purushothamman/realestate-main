@@ -42,6 +42,7 @@ import VirtualTourScreen from './modules/property/screens/VirtualTourScreen';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { API_BASE_URL } from './utils/api';
+import { FavoritesProvider } from './context/FavoritesContext';
 
 // 🔹 Screens that should always go back to 'home' when back is pressed
 const SCREENS_BACK_TO_HOME = [
@@ -902,21 +903,23 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style={statusStyle} backgroundColor={statusBgColor} />
-      <SafeAreaView style={{ flex: 1, backgroundColor: statusBgColor }} edges={['top', 'left', 'right']}>
-        <View style={styles.container}>
-          {renderScreen()}
+      <FavoritesProvider userId={userData?.id}>
+        <StatusBar style={statusStyle} backgroundColor={statusBgColor} />
+        <SafeAreaView style={{ flex: 1, backgroundColor: statusBgColor }} edges={['top', 'left', 'right']}>
+          <View style={styles.container}>
+            {renderScreen()}
 
-          {showNavbarScreens.includes(currentScreen) && (
-            <UserNavigator
-              activeTab={currentScreen}
-              onTabPress={handleTabPress}
-              messageCount={messageCount}
-              userRole={userData?.role}
-            />
-          )}
-        </View>
-      </SafeAreaView>
+            {showNavbarScreens.includes(currentScreen) && (
+              <UserNavigator
+                activeTab={currentScreen}
+                onTabPress={handleTabPress}
+                messageCount={messageCount}
+                userRole={userData?.role}
+              />
+            )}
+          </View>
+        </SafeAreaView>
+      </FavoritesProvider>
     </SafeAreaProvider>
   );
 }

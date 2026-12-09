@@ -26,6 +26,7 @@ import {
   RefreshCw,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { useFavorites } from '../../../context/FavoritesContext';
 
 const formatPrice = (price, listingType) => {
   if (price === null || price === undefined || price === '') return 'Price on request';
@@ -63,7 +64,7 @@ const formatArea = (property) => {
   return Number.isFinite(numeric) ? `${numeric.toLocaleString('en-IN')} sq ft` : `${sqft} sq ft`;
 };
 
-const PropertyListCard = ({ property, onPress, onToggleFavorite }) => {
+const PropertyListCard = ({ property, isFavorited, onPress, onToggleFavorite }) => {
   const [imgError, setImgError] = useState(false);
 
   const rawImage = property.image || property.imageUrl || property.images?.[0];
@@ -163,13 +164,13 @@ const PropertyListCard = ({ property, onPress, onToggleFavorite }) => {
         style={styles.favoriteButton}
         onPress={() => onToggleFavorite(property.id)}
         activeOpacity={0.85}
-        accessibilityLabel={property.isFavorited ? 'Remove from favorites' : 'Save to favorites'}
+        accessibilityLabel={isFavorited ? 'Remove from favorites' : 'Save to favorites'}
       >
         <Heart
-          color={property.isFavorited ? '#EF4444' : '#374151'}
+          color={isFavorited ? '#EF4444' : '#374151'}
           size={19}
           strokeWidth={2}
-          fill={property.isFavorited ? '#EF4444' : 'none'}
+          fill={isFavorited ? '#EF4444' : 'none'}
         />
       </TouchableOpacity>
     </View>
@@ -178,6 +179,7 @@ const PropertyListCard = ({ property, onPress, onToggleFavorite }) => {
 
 export default function AllPropertiesScreen({ navigation, onBack, onPropertyClick }) {
   const insets = useSafeAreaInsets();
+  const { isFavorited, toggleFavorite, refreshFavorites } = useFavorites();
   const [properties, setProperties] = useState([]);
   const [authToken, setAuthToken] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -198,32 +200,17 @@ export default function AllPropertiesScreen({ navigation, onBack, onPropertyClic
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       };
 
-      const requests = [fetch(`${API_BASE_URL}/properties`, { method: 'GET', headers })];
-      if (token) {
-        requests.push(fetch(`${API_BASE_URL}/properties/favorites`, { method: 'GET', headers }));
+      const [propsRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/properties`, { method: 'GET', headers }),
+        token ? refreshFavorites() : Promise.resolve(),
+      ]);
+
+      if (!propsRes.ok) {
+        throw new Error(`Unable to load properties (${propsRes.status})`);
       }
 
-      const [propsRes, favsRes] = await Promise.allSettled(requests);
-
-      if (propsRes.status !== 'fulfilled' || !propsRes.value.ok) {
-        const statusCode = propsRes.status === 'fulfilled' ? propsRes.value.status : 'Network';
-        throw new Error(`Unable to load properties (${statusCode})`);
-      }
-
-      const propsData = await propsRes.value.json();
-      let list = Array.isArray(propsData?.properties) ? propsData.properties : [];
-
-      if (favsRes && favsRes.status === 'fulfilled' && favsRes.value.ok) {
-        const favsData = await favsRes.value.json().catch(() => null);
-        if (favsData?.success && Array.isArray(favsData.favorites)) {
-          const favIds = new Set(favsData.favorites.map((item) => String(item.id)));
-          list = list.map((prop) => ({
-            ...prop,
-            isFavorited: favIds.has(String(prop.id)) || Boolean(prop.isFavorited),
-          }));
-        }
-      }
-
+      const propsData = await propsRes.json();
+      const list = Array.isArray(propsData?.properties) ? propsData.properties : [];
       setProperties(list);
     } catch (err) {
       console.error('Error loading all properties:', err);
@@ -232,43 +219,11 @@ export default function AllPropertiesScreen({ navigation, onBack, onPropertyClic
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [refreshFavorites]);
 
   useEffect(() => {
     loadProperties();
   }, [loadProperties]);
-
-  const toggleFavorite = async (propertyId) => {
-    const token = authToken || (await AsyncStorage.getItem('authToken'));
-    if (!token) {
-      Alert.alert('Login Required', 'Please log in to save favorites.');
-      return;
-    }
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/properties/${propertyId}/favorite`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to toggle favorite');
-      }
-
-      const data = await response.json();
-      setProperties((prev) =>
-        prev.map((prop) =>
-          prop.id === propertyId ? { ...prop, isFavorited: Boolean(data.isFavorited) } : prop
-        )
-      );
-    } catch (err) {
-      console.error('Toggle favorite error:', err);
-      Alert.alert('Error', 'Failed to update favorite status.');
-    }
-  };
 
   const handlePropertyPress = async (property) => {
     const token = authToken || (await AsyncStorage.getItem('authToken'));
@@ -365,6 +320,7 @@ export default function AllPropertiesScreen({ navigation, onBack, onPropertyClic
           renderItem={({ item }) => (
             <PropertyListCard
               property={item}
+              isFavorited={isFavorited(item.id)}
               onPress={handlePropertyPress}
               onToggleFavorite={toggleFavorite}
             />
