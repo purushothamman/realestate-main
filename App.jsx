@@ -27,6 +27,8 @@ import ChatScreen from './modules/chat/screens/ChatScreen';
 import ChatListScreen from './modules/chat/screens/ChatListScreen';
 import AddPropertiesAgent from './modules/property/screens/AddPropertiesAgent';
 import AgentDashboard from './modules/agent/AgentDashboardScreen';
+import BuildersDirectoryScreen from './modules/agent/BuildersDirectoryScreen';
+import AgentsDirectoryScreen from './modules/builder/screens/AgentsDirectoryScreen';
 import MyListingsScreen from './modules/property/screens/MyListingsScreen';
 import PropertyEditScreen from './modules/property/screens/PropertyEditScreen';
 
@@ -354,6 +356,8 @@ export default function App() {
         'agentNotifications',
         'buyerNotifications',
         'assignAgent',
+        'buildersDirectory',
+        'agentsDirectory',
         'PropertyEditScreen',
       ];
 
@@ -681,6 +685,22 @@ export default function App() {
           />
         );
 
+      case 'buildersDirectory':
+        return (
+          <BuildersDirectoryScreen
+            navigation={navigation}
+            onBack={goBack}
+          />
+        );
+
+      case 'agentsDirectory':
+        return (
+          <AgentsDirectoryScreen
+            navigation={navigation}
+            onBack={goBack}
+          />
+        );
+
       case 'agentInquiries':
         return (
           <AgentInquiriesScreen
@@ -897,6 +917,8 @@ export default function App() {
     'agentNotifications',
     'buyerNotifications',
     'assignAgent',
+    'buildersDirectory',
+    'agentsDirectory',
     'PropertyEditScreen',
   ];
   const isGreenHeader = greenHeaderScreens.includes(currentScreen);

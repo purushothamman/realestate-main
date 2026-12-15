@@ -224,6 +224,7 @@ const TYPE_CFG = {
   user_inquiry: { label: 'User Inquiry', Icon: MessageSquare, color: T.amber, bg: T.amberBg, border: T.amberBdr },
   hire_response: { label: 'Hire Response', Icon: UserCheck, color: T.teal, bg: T.tealBg, border: T.tealBdr },
   hire_request: { label: 'Hire Request', Icon: Briefcase, color: T.blue, bg: T.blueBg, border: T.blueBdr },
+  agent_connection_request: { label: 'Agent Request', Icon: UserCheck, color: T.blue, bg: T.blueBg, border: T.blueBdr },
   property_approved: { label: 'Approved', Icon: BadgeCheck, color: T.g700, bg: T.g100, border: T.g200 },
   property_upload: { label: 'Property Upload', Icon: Home, color: T.g700, bg: T.g100, border: T.g200 },
   _default: { label: 'Notification', Icon: MessageSquare, color: T.n500, bg: T.n100, border: T.n200 },
@@ -260,6 +261,13 @@ const fmtFull = (iso) => {
   const d = new Date(iso);
   return d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
     + ' · ' + d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+};
+
+const fmtOfferAmount = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return `₹${num.toLocaleString('en-IN')}`;
 };
 
 /* ══════════════════════════════════════════════════════════
@@ -472,7 +480,7 @@ function NotificationList({ notifs, onOpen, onMarkAllRead, onBack }) {
     if (filter === 'Unread') lst = lst.filter(n => !n.read);
     else if (filter === 'Agent Responses') lst = lst.filter(n => n.type === 'agent_hire_response' || n.type === 'agent_assignment_response');
     else if (filter === 'Submissions') lst = lst.filter(n => n.type === 'property_submission');
-    else if (filter === 'Inquiries') lst = lst.filter(n => n.type === 'user_inquiry');
+    else if (filter === 'Inquiries') lst = lst.filter(n => n.type === 'user_inquiry' || n.type === 'agent_connection_request');
 
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -511,10 +519,30 @@ function NotificationList({ notifs, onOpen, onMarkAllRead, onBack }) {
         <View style={[listS.inner, { padding: isTablet ? 18 : 14, gap: isTablet ? 14 : 12 }]}>
           {/* Avatar + type overlay */}
           <View>
-            <Image
-              source={{ uri: item.sender.avatar }}
-              style={[listS.avatar, { width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }]}
-            />
+            {item.sender?.avatar ? (
+              <Image
+                source={{ uri: item.sender.avatar }}
+                style={[listS.avatar, { width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }]}
+              />
+            ) : (
+              <View
+                style={[
+                  listS.avatar,
+                  {
+                    width: avatarSize,
+                    height: avatarSize,
+                    borderRadius: avatarSize / 2,
+                    backgroundColor: T.g600,
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                  },
+                ]}
+              >
+                <Text style={{ color: T.white, fontSize: rs(18), fontWeight: '800' }}>
+                  {(item.sender?.name || '?').charAt(0).toUpperCase()}
+                </Text>
+              </View>
+            )}
             <View style={[listS.typeIcon, { backgroundColor: cfg.bg, borderColor: cfg.border }]}>
               <cfg.Icon color={cfg.color} size={11} strokeWidth={2.5} />
             </View>
@@ -539,11 +567,14 @@ function NotificationList({ notifs, onOpen, onMarkAllRead, onBack }) {
               {item.summary}
             </Text>
 
-            {item.property && (
+            {(item.property || (item.type === 'user_inquiry' && fmtOfferAmount(item.offerAmount))) && (
               <View style={listS.propHint}>
                 <Home color={T.g600} size={rs(11)} strokeWidth={2} />
                 <Text style={[listS.propHintTxt, { fontSize: rs(11) }]} numberOfLines={1}>
-                  {item.property.name}
+                  {[
+                    item.property?.name,
+                    item.type === 'user_inquiry' ? fmtOfferAmount(item.offerAmount ?? item.property?.price) : null,
+                  ].filter(Boolean).join(' • ')}
                 </Text>
               </View>
             )}
@@ -861,9 +892,40 @@ function NotificationDetail({ notif, onBack, onAction, navigation }) {
   const scfg = STATUS_CFG[localStatus] ?? STATUS_CFG.pending;
 
   const isAgentResp = notif.type === 'agent_hire_response' || notif.type === 'agent_assignment_response' || notif.type === 'hire_response';
+  const isConnectionReq = notif.type === 'agent_connection_request';
   const isSubmission = notif.type === 'property_submission';
   const isInquiry = notif.type === 'user_inquiry';
   const canAct = isSubmission && localStatus === 'pending';
+  const canRespondConnection = isConnectionReq && localStatus === 'pending';
+
+  const handleConnectionResponse = async (action) => {
+    if (!notif.relatedEntityId || actioning) return;
+    setActioning(action);
+    try {
+      const token = await AsyncStorage.getItem('authToken');
+      if (!token) throw new Error('Authentication required');
+      const resp = await fetch(`${API_BASE_URL}/builder/agent-requests/${notif.relatedEntityId}/${action}`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) throw new Error(data.message || 'Request failed');
+      const next = action === 'accept' ? 'accepted' : 'rejected';
+      setLocalStatus(next);
+      onAction(notif.id, next);
+      Alert.alert(
+        action === 'accept' ? '✓ Agent Connected' : 'Request Declined',
+        action === 'accept'
+          ? `${notif.sender?.name || 'The agent'} has been added to your team.`
+          : 'You declined the connection request.',
+        [{ text: 'OK' }]
+      );
+    } catch (err) {
+      Alert.alert('Error', err.message || 'Failed to respond to request');
+    } finally {
+      setActioning(null);
+    }
+  };
 
   const accentColor = isAgentResp
     ? (localStatus === 'accepted' ? T.g600 : T.red)
@@ -901,9 +963,58 @@ function NotificationDetail({ notif, onBack, onAction, navigation }) {
     }
   };
 
-  const handleReply = useCallback((text) => {
-    Alert.alert('Reply Sent', `Your message has been delivered to ${notif.sender.name}.`);
-  }, [notif.sender.name]);
+  const formattedOffer = fmtOfferAmount(notif.offerAmount ?? notif.property?.price);
+
+  const openOfferChat = useCallback(() => {
+    const chatId = notif.chatId;
+    const inquiryId = notif.inquiryId || (isInquiry ? notif.relatedEntityId : null);
+    if (!chatId && !inquiryId) {
+      Alert.alert('Chat Unavailable', 'No active chat session was found for this offer.');
+      return;
+    }
+    navigation?.navigate('chat', { chatId, inquiryId });
+  }, [navigation, notif.chatId, notif.inquiryId, notif.relatedEntityId, isInquiry]);
+
+  const handleReply = useCallback(async (text) => {
+    const trimmed = (text || '').trim();
+    if (!trimmed) return;
+    if (!notif.chatId) {
+      if (notif.inquiryId || notif.relatedEntityId) {
+        openOfferChat();
+      } else {
+        Alert.alert('Error', 'Chat session not found for this offer.');
+      }
+      return;
+    }
+    try {
+      const token = await AsyncStorage.getItem('authToken');
+      if (!token) {
+        Alert.alert('Error', 'Please log in again to reply.');
+        return;
+      }
+      const resp = await fetch(`${API_BASE_URL}/chats/${notif.chatId}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: trimmed }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.message || 'Failed to send reply');
+      Alert.alert(
+        'Reply Sent',
+        `Your message has been delivered to ${notif.sender.name}.`,
+        [
+          { text: 'Open Chat', onPress: openOfferChat },
+          { text: 'OK', style: 'cancel' },
+        ]
+      );
+    } catch (err) {
+      console.error('handleReply error:', err);
+      Alert.alert('Error', err.message || 'Failed to send reply');
+    }
+  }, [notif.chatId, notif.inquiryId, notif.relatedEntityId, notif.sender.name, openOfferChat]);
 
   if (showAgentDetail) {
     return <AgentDetailView agent={notif.sender} onBack={() => setShowAgentDetail(false)} />;
@@ -945,8 +1056,8 @@ function NotificationDetail({ notif, onBack, onAction, navigation }) {
         <View style={[detail.senderCard, accentColor && { borderLeftColor: accentColor, borderLeftWidth: 4 }]}>
           <TouchableOpacity
             style={{ flexDirection: 'row', alignItems: 'center', gap: 14, flex: 1 }}
-            onPress={() => (isSubmission || notif.type === 'property_upload' || isAgentResp) && setShowAgentDetail(true)}
-            disabled={!notif.sender?.id && !isAgentResp}
+            onPress={() => (isSubmission || notif.type === 'property_upload' || isAgentResp || isConnectionReq) && setShowAgentDetail(true)}
+            disabled={!notif.sender?.id && !isAgentResp && !isConnectionReq}
           >
             {notif.sender?.avatar ? (
               <Image source={{ uri: notif.sender.avatar }} style={[detail.sAvatar, isTablet && { width: 70, height: 70, borderRadius: 35 }]} />
@@ -987,26 +1098,30 @@ function NotificationDetail({ notif, onBack, onAction, navigation }) {
                 </View>
               )}
 
-              {isAgentResp && (
+              {(isAgentResp || isConnectionReq || isInquiry) && (
                 <>
-                  <View style={detail.contactLine}>
-                    <Phone color={T.n500} size={rs(13)} strokeWidth={2} />
-                    <Text style={[detail.contactTxt, { fontSize: rs(13) }]}>{notif.sender?.phone || 'N/A'}</Text>
-                  </View>
-                  <View style={detail.contactLine}>
-                    <Mail color={T.n500} size={rs(13)} strokeWidth={2} />
-                    <Text style={[detail.contactTxt, { fontSize: rs(13) }]}>{notif.sender?.email || 'N/A'}</Text>
-                  </View>
+                  {!!notif.sender?.phone && (
+                    <View style={detail.contactLine}>
+                      <Phone color={T.n500} size={rs(13)} strokeWidth={2} />
+                      <Text style={[detail.contactTxt, { fontSize: rs(13) }]}>{notif.sender.phone}</Text>
+                    </View>
+                  )}
+                  {!!notif.sender?.email && (
+                    <View style={detail.contactLine}>
+                      <Mail color={T.n500} size={rs(13)} strokeWidth={2} />
+                      <Text style={[detail.contactTxt, { fontSize: rs(13) }]}>{notif.sender.email}</Text>
+                    </View>
+                  )}
                 </>
               )}
             </View>
-            {(isSubmission || notif.type === 'property_upload' || isAgentResp) && (
+            {(isSubmission || notif.type === 'property_upload' || isAgentResp || isConnectionReq) && (
               <ChevronRight color={T.n400} size={rs(20)} />
             )}
           </TouchableOpacity>
         </View>
 
-        {isAgentResp && notif.agent_details && (
+        {(isAgentResp || isConnectionReq) && notif.agent_details && (
           <>
             <SectionLabel text="PROFESSIONAL DETAILS" />
             <View style={[detail.msgCard, { borderLeftColor: T.teal, marginBottom: 20 }]}>
@@ -1068,13 +1183,25 @@ function NotificationDetail({ notif, onBack, onAction, navigation }) {
               </View>
               <View style={detail.propBody}>
                 <Text style={[detail.propName, { fontSize: rs(16) }]}>{notif.property.name}</Text>
-                <View style={detail.propRow}>
-                  <MapPin color={T.n500} size={rs(12)} strokeWidth={2} />
-                  <Text style={[detail.propLoc, { fontSize: rs(12) }]}>{notif.property.location}</Text>
-                </View>
-                <View style={detail.propStat}>
-                  <Home color={T.g600} size={rs(12)} strokeWidth={2} />
-                  <Text style={[detail.propStatTxt, { fontSize: rs(12) }]}>{notif.property.units} Units</Text>
+                {!!notif.property.location && (
+                  <View style={detail.propRow}>
+                    <MapPin color={T.n500} size={rs(12)} strokeWidth={2} />
+                    <Text style={[detail.propLoc, { fontSize: rs(12) }]}>{notif.property.location}</Text>
+                  </View>
+                )}
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                  {fmtOfferAmount(notif.property.price) && (
+                    <View style={detail.propStat}>
+                      <TrendingUp color={T.g600} size={rs(12)} strokeWidth={2} />
+                      <Text style={[detail.propStatTxt, { fontSize: rs(12) }]}>{fmtOfferAmount(notif.property.price)}</Text>
+                    </View>
+                  )}
+                  {notif.property.units > 0 && (
+                    <View style={detail.propStat}>
+                      <Home color={T.g600} size={rs(12)} strokeWidth={2} />
+                      <Text style={[detail.propStatTxt, { fontSize: rs(12) }]}>{notif.property.units} Units</Text>
+                    </View>
+                  )}
                 </View>
               </View>
             </View>
@@ -1149,6 +1276,59 @@ function NotificationDetail({ notif, onBack, onAction, navigation }) {
           </View>
         )}
 
+        {/* ── BUILDER ACTION — ACCEPT / DECLINE AGENT CONNECTION REQUEST ── */}
+        {isConnectionReq && (
+          <>
+            <SectionLabel text="CONNECTION REQUEST ACTION" mt={20} />
+            {canRespondConnection ? (
+              <View style={[detail.actionRow, isTablet && { gap: 16 }]}>
+                <TouchableOpacity
+                  style={[detail.rejectBtn, !!actioning && { opacity: 0.55 }]}
+                  onPress={() => handleConnectionResponse('reject')}
+                  disabled={!!actioning}
+                  activeOpacity={0.85}
+                >
+                  {actioning === 'reject'
+                    ? <ActivityIndicator color={T.red} size="small" />
+                    : <><XCircle color={T.red} size={rs(18)} strokeWidth={2.5} />
+                      <Text style={[detail.rejectTxt, { fontSize: rs(15) }]}>Decline</Text></>
+                  }
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[detail.approveBtn, !!actioning && { opacity: 0.55 }]}
+                  onPress={() => handleConnectionResponse('accept')}
+                  disabled={!!actioning}
+                  activeOpacity={0.85}
+                >
+                  {actioning === 'accept'
+                    ? <ActivityIndicator color={T.white} size="small" />
+                    : <><CheckCircle2 color={T.white} size={rs(18)} strokeWidth={2.5} />
+                      <Text style={[detail.approveTxt, { fontSize: rs(15) }]}>Accept Agent</Text></>
+                  }
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={[
+                detail.resolvedRow,
+                localStatus === 'accepted'
+                  ? { backgroundColor: T.g100, borderColor: T.g200 }
+                  : { backgroundColor: T.redBg, borderColor: T.redBdr },
+              ]}>
+                {localStatus === 'accepted'
+                  ? <CheckCircle2 color={T.g700} size={rs(18)} strokeWidth={2.5} />
+                  : <XCircle color={T.red} size={rs(18)} strokeWidth={2.5} />
+                }
+                <Text style={[detail.resolvedTxt, { fontSize: rs(13), color: localStatus === 'accepted' ? T.g800 : T.red }]}>
+                  {localStatus === 'accepted'
+                    ? `${notif.sender?.name || 'This agent'} is connected with your team.`
+                    : 'You declined this connection request.'}
+                </Text>
+              </View>
+            )}
+          </>
+        )}
+
         {/* ── BUILDER ACTION — APPROVE / REJECT SUBMISSION ── */}
         {isSubmission && (
           <>
@@ -1210,10 +1390,43 @@ function NotificationDetail({ notif, onBack, onAction, navigation }) {
           </>
         )}
 
+        {/* ── OFFER SUMMARY (USER INQUIRY) ── */}
+        {isInquiry && (
+          <>
+            <SectionLabel text="OFFER DETAILS" mt={20} />
+            <View style={detail.infoCard}>
+              {[
+                { label: 'Offer Amount', val: formattedOffer || 'Not specified', Icon: TrendingUp },
+                { label: 'Property', val: notif.property?.name || 'Property Inquiry', Icon: Home },
+                { label: 'Buyer', val: notif.sender?.name || 'Buyer', Icon: BadgeCheck },
+                { label: 'Offer Submitted', val: fmtFull(notif.createdAt), Icon: CalendarDays },
+              ].map(({ label, val, Icon: OI }) => (
+                <View key={label} style={detail.infoRow}>
+                  <View style={detail.infoIconBox}><OI color={T.g700} size={rs(16)} strokeWidth={2} /></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={detail.infoLabel}>{label}</Text>
+                    <Text style={[detail.infoVal, { fontSize: rs(15) }]}>{val}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </>
+        )}
+
         {/* ── REPLY TO USER INQUIRY ── */}
         {isInquiry && (
           <>
-            <SectionLabel text="RESPOND TO INQUIRY" mt={20} />
+            {(notif.chatId || notif.inquiryId || notif.relatedEntityId) && (
+              <TouchableOpacity
+                style={[detail.approveBtn, { marginTop: 18 }]}
+                onPress={openOfferChat}
+                activeOpacity={0.85}
+              >
+                <MessageSquare color={T.white} size={rs(17)} strokeWidth={2.5} />
+                <Text style={[detail.approveTxt, { fontSize: rs(15) }]}>Open Offer Chat</Text>
+              </TouchableOpacity>
+            )}
+            <SectionLabel text="RESPOND TO OFFER" mt={20} />
             <ReplyInput recipientName={notif.sender.name} onSend={handleReply} />
           </>
         )}
@@ -1539,9 +1752,20 @@ export default function BuilderNotificationsScreen({ navigation, onBack }) {
           type: n.type || 'property_submission',
           read: n.isRead,
           createdAt: n.createdAt,
-          status: 'pending',
+          status: n.requestStatus || n.inquiryStatus || 'pending',
+          initiatedBy: n.initiatedBy || null,
           relatedEntityId: n.relatedEntityId,
-          sender: {
+          inquiryId: n.relatedEntityType === 'inquiry' ? n.relatedEntityId : null,
+          chatId: n.chatId || null,
+          offerAmount: n.offerAmount ?? n.property?.price ?? null,
+          sender: n.sender ? {
+            id: n.sender.id,
+            name: n.sender.name || 'Buyer',
+            role: n.sender.role || 'Buyer',
+            avatar: n.sender.avatar ? getImageUrl(n.sender.avatar) : null,
+            email: n.sender.email || '',
+            phone: n.sender.phone || '',
+          } : {
             name: (n.type === 'hire_response' || n.type === 'agent_hire_response') ? 'Agent' : (n.title || 'User'),
             role: n.type === 'user_inquiry' ? 'Buyer' : 'Agent',
             avatar: null,
@@ -1549,8 +1773,16 @@ export default function BuilderNotificationsScreen({ navigation, onBack }) {
             phone: '',
           },
           summary: n.body || n.title || '',
-          message: n.body || '',
-          property: null,
+          message: n.inquiryMessage || n.body || '',
+          property: n.property ? {
+            id: n.property.id,
+            name: n.property.title,
+            location: [n.property.address, n.property.city].filter(Boolean).join(', '),
+            type: n.property.type || 'Residential',
+            price: n.property.price,
+            city: n.property.city,
+            image: n.property.image ? getImageUrl(n.property.image) : null,
+          } : null,
           offer: null,
           submission: null,
         }));
@@ -1646,7 +1878,7 @@ export default function BuilderNotificationsScreen({ navigation, onBack }) {
       } catch (err) {
         console.error('Failed to fetch property request details:', err);
       }
-    } else if (notif.type === 'hire_response' && notif.relatedEntityId) {
+    } else if ((notif.type === 'hire_response' || notif.type === 'agent_connection_request') && notif.relatedEntityId) {
       try {
         const token = await AsyncStorage.getItem('authToken');
         if (token) {
@@ -1694,8 +1926,9 @@ export default function BuilderNotificationsScreen({ navigation, onBack }) {
               ...enriched,
               status: d.status || enriched.status,
               message: d.initialMessage || enriched.message,
-              chatId: d.chatId || null,
+              chatId: d.chatId || enriched.chatId || null,
               inquiryId: d.inquiryId || notif.relatedEntityId,
+              offerAmount: d.offerAmount ?? d.property?.price ?? enriched.offerAmount,
               sender: d.sender ? {
                 ...enriched.sender,
                 id: d.sender.id,
@@ -1714,6 +1947,21 @@ export default function BuilderNotificationsScreen({ navigation, onBack }) {
                 city: d.property.city,
                 image: propImgUrl || 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800',
               } : enriched.property,
+              _fullProperty: d.property ? {
+                id: d.property.id,
+                title: d.property.title,
+                price: d.property.price,
+                city: d.property.city,
+                address: d.property.address,
+                state: d.property.state,
+                bedrooms: d.property.bedrooms,
+                bathrooms: d.property.bathrooms,
+                area_sqft: d.property.area_sqft,
+                description: d.property.description,
+                status: d.property.status,
+                listing_type: d.property.type,
+                images: propImgUrl ? [propImgUrl] : [],
+              } : null,
             };
           }
         }

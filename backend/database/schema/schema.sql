@@ -47,12 +47,14 @@ CREATE TABLE `builder_agent_requests` (
   `id` int NOT NULL AUTO_INCREMENT,
   `builder_id` int NOT NULL COMMENT 'users.id of the builder',
   `agent_id` int NOT NULL COMMENT 'users.id of the agent',
+  `initiated_by` enum('builder','agent') NOT NULL DEFAULT 'builder',
   `status` enum('pending','accepted','rejected') NOT NULL DEFAULT 'pending',
   `created_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
   `decided_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_agent_status` (`agent_id`,`status`,`created_at`),
   KEY `idx_builder` (`builder_id`),
+  KEY `idx_builder_status` (`builder_id`,`status`,`created_at`),
   CONSTRAINT `fk_bar_agent` FOREIGN KEY (`agent_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_bar_builder` FOREIGN KEY (`builder_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=8 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

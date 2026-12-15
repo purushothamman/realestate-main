@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, DEFAULT_PROFILE_IMAGE } from '../../utils/api';
 import { useUser } from '../../context/UserContext';
+import { useNotifications } from '../../context/NotificationsContext';
+import NotificationRequestPopup from '../../components/NotificationRequestPopup';
 import {
     View,
     Text,
@@ -128,6 +130,7 @@ const AnimatedKPICard = ({ icon, label, value, trend, trendValue, color, delay =
 
 const AgentDashboard = ({ navigation, route }) => {
     const { profileImageUrl } = useUser();
+    const { unreadCount, activePopup, dismissPopup, refreshUnreadCount } = useNotifications();
     const { width, height } = useWindowDimensions();
     const deviceType = getDeviceType(width);
     const isTabletOrDesktop = deviceType === 'tablet' || deviceType === 'desktop';
@@ -209,6 +212,7 @@ const AgentDashboard = ({ navigation, route }) => {
             if (notificationsResponse?.success) {
                 setNotifications(notificationsResponse.notifications || []);
             }
+            refreshUnreadCount();
         } catch (error) {
             console.error('Error fetching dashboard data:', error);
         } finally {
@@ -343,22 +347,32 @@ const AgentDashboard = ({ navigation, route }) => {
                     </View>
 
                     <View style={[styles.topBarRight, { gap: rs(12) }]}>
-                        <TouchableOpacity
-                            style={styles.notificationButton}
-                            activeOpacity={0.7}
-                            onPress={() => navigation.navigate('agentNotifications')}
-                        >
-                            <View style={[styles.notificationIconBg, { width: rs(40), height: rs(40), borderRadius: rs(12) }]}>
-                                <Bell width={rs(20)} height={rs(20)} color="#6b7280" strokeWidth={2.5} />
-                            </View>
-                            {pendingHireRequests.length > 0 && (
-                                <View style={styles.notificationBadge}>
-                                    <Text style={[styles.notificationBadgeText, { fontSize: rs(10) }]}>
-                                        {pendingHireRequests.length}
-                                    </Text>
+                        <View style={styles.bellWrapper}>
+                            <TouchableOpacity
+                                style={styles.notificationButton}
+                                activeOpacity={0.7}
+                                onPress={() => {
+                                    dismissPopup();
+                                    navigation.navigate('agentNotifications');
+                                }}
+                            >
+                                <View style={[styles.notificationIconBg, { width: rs(40), height: rs(40), borderRadius: rs(12) }]}>
+                                    <Bell width={rs(20)} height={rs(20)} color="#6b7280" strokeWidth={2.5} />
                                 </View>
-                            )}
-                        </TouchableOpacity>
+                                {unreadCount > 0 && !activePopup && (
+                                    <View style={styles.notificationBadge}>
+                                        <Text style={[styles.notificationBadgeText, { fontSize: rs(10) }]}>
+                                            {unreadCount > 99 ? '99+' : unreadCount}
+                                        </Text>
+                                    </View>
+                                )}
+                            </TouchableOpacity>
+                            <NotificationRequestPopup
+                                popup={activePopup}
+                                onDismiss={dismissPopup}
+                                onPress={() => navigation.navigate('agentNotifications')}
+                            />
+                        </View>
                         <TouchableOpacity
                             style={[styles.settingsButton, { width: rs(40), height: rs(40), borderRadius: rs(12) }]}
                             activeOpacity={0.7}
@@ -580,9 +594,10 @@ const AgentDashboard = ({ navigation, route }) => {
                             </TouchableOpacity>
 
                             {[
-                                { icon: <Phone width={rs(22)} height={rs(22)} color="#3b82f6" strokeWidth={2.5} />, bg: '#eff6ff', label: 'Contact Leads' },
-                                { icon: <Building2 width={rs(22)} height={rs(22)} color="#a855f7" strokeWidth={2.5} />, bg: '#faf5ff', label: 'Manage Listings' },
-                                { icon: <BarChart3 width={rs(22)} height={rs(22)} color="#10b981" strokeWidth={2.5} />, bg: '#f0fdf4', label: 'View Reports' },
+                                { icon: <Building2 width={rs(22)} height={rs(22)} color="#2D6A4F" strokeWidth={2.5} />, bg: '#ecfdf5', label: 'Builders Directory', onPress: () => navigation.navigate('buildersDirectory') },
+                                { icon: <Phone width={rs(22)} height={rs(22)} color="#3b82f6" strokeWidth={2.5} />, bg: '#eff6ff', label: 'Contact Leads', onPress: () => navigation.navigate('agentInquiries') },
+                                { icon: <Building2 width={rs(22)} height={rs(22)} color="#a855f7" strokeWidth={2.5} />, bg: '#faf5ff', label: 'Manage Listings', onPress: () => navigation.navigate('myListings') },
+                                { icon: <BarChart3 width={rs(22)} height={rs(22)} color="#10b981" strokeWidth={2.5} />, bg: '#f0fdf4', label: 'Notifications', onPress: () => navigation.navigate('agentNotifications') },
                             ].map((action, idx) => (
                                 <TouchableOpacity
                                     key={idx}
@@ -597,6 +612,7 @@ const AgentDashboard = ({ navigation, route }) => {
                                         }
                                     ]}
                                     activeOpacity={0.8}
+                                    onPress={action.onPress}
                                 >
                                     <View style={[
                                         styles.actionIconSecondary,
@@ -1047,11 +1063,14 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.08,
         shadowRadius: 8,
         elevation: 4,
+        zIndex: 50,
+        overflow: 'visible',
     },
     topBar: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
+        zIndex: 50,
     },
     topBarLeft: {
         flexDirection: 'row',
@@ -1079,6 +1098,12 @@ const styles = StyleSheet.create({
     topBarRight: {
         flexDirection: 'row',
         alignItems: 'center',
+        zIndex: 50,
+    },
+    bellWrapper: {
+        position: 'relative',
+        alignItems: 'center',
+        zIndex: 60,
     },
     notificationButton: {
         position: 'relative',
@@ -1100,7 +1125,7 @@ const styles = StyleSheet.create({
         minWidth: 18,
         height: 18,
         borderRadius: 9,
-        backgroundColor: '#ef4444',
+        backgroundColor: '#2D6A4F',
         justifyContent: 'center',
         alignItems: 'center',
         paddingHorizontal: 4,

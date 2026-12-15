@@ -38,7 +38,7 @@ import {
   Check,
   X,
 } from 'lucide-react-native';
-import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
 import { useNotifications } from '../../../context/NotificationsContext';
 import NotificationRequestPopup from '../../../components/NotificationRequestPopup';
 
@@ -129,9 +129,10 @@ export default function BuilderDashboard({
       if (!token) return;
       const headers = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
 
-      const [inqRes, reqRes] = await Promise.allSettled([
+      const [inqRes, reqRes, connRes] = await Promise.allSettled([
         fetch(`${API_BASE_URL}/inquiries/builder?status=pending`, { method: 'GET', headers }),
         fetch(`${API_BASE_URL}/property-requests/builder?status=pending`, { method: 'GET', headers }),
+        fetch(`${API_BASE_URL}/builder/agent-requests?status=pending`, { method: 'GET', headers }),
       ]);
 
       const combined = [];
@@ -150,6 +151,15 @@ export default function BuilderDashboard({
         if (reqData?.success && Array.isArray(reqData.requests)) {
           reqData.requests.forEach((reqItem) => {
             combined.push({ ...reqItem, itemType: 'agent_request', uniqueKey: `agent-${reqItem.id}` });
+          });
+        }
+      }
+
+      if (connRes.status === 'fulfilled' && connRes.value.ok) {
+        const connData = await connRes.value.json().catch(() => null);
+        if (connData?.success && Array.isArray(connData.requests)) {
+          connData.requests.forEach((connItem) => {
+            combined.push({ ...connItem, itemType: 'agent_connection', uniqueKey: `conn-${connItem.id}` });
           });
         }
       }
@@ -281,6 +291,58 @@ export default function BuilderDashboard({
             }
           } catch (err) {
             Alert.alert('Error', 'Failed to reject request');
+          } finally {
+            setProcessingKey(null);
+          }
+        },
+      },
+    ]);
+  };
+
+  const handleAcceptConnectionRequest = async (requestId) => {
+    try {
+      setProcessingKey(`conn-${requestId}`);
+      const token = await AsyncStorage.getItem('authToken');
+      const response = await fetch(`${API_BASE_URL}/builder/agent-requests/${requestId}/accept`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+      const data = await response.json();
+      if (response.ok && data.success) {
+        Alert.alert('Accepted', 'Agent connection request accepted.');
+        await refreshAll({ silent: true });
+      } else {
+        Alert.alert('Error', data.message || 'Failed to accept request');
+      }
+    } catch (err) {
+      Alert.alert('Error', 'Failed to accept request');
+    } finally {
+      setProcessingKey(null);
+    }
+  };
+
+  const handleRejectConnectionRequest = async (requestId) => {
+    Alert.alert('Decline Request', 'Are you sure you want to decline this agent connection request?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Decline', style: 'destructive',
+        onPress: async () => {
+          try {
+            setProcessingKey(`conn-${requestId}`);
+            const token = await AsyncStorage.getItem('authToken');
+            const response = await fetch(`${API_BASE_URL}/builder/agent-requests/${requestId}/reject`, {
+              method: 'POST',
+              headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+            });
+            const data = await response.json();
+            if (response.ok && data.success) {
+              Alert.alert('Declined', 'Agent connection request declined.');
+              await refreshAll({ silent: true });
+            } else {
+              Alert.alert('Error', data.message || 'Failed to decline request');
+            }
+          } catch (err) {
+            Alert.alert('Error', 'Failed to decline request');
           } finally {
             setProcessingKey(null);
           }
@@ -528,11 +590,11 @@ export default function BuilderDashboard({
           <Text style={styles.cardTitle}>Quick Access</Text>
           <View style={styles.quickRow}>
             {[
-              { icon: <FileText size={22} color="#2D6A4F" strokeWidth={2} />, bg: '#2D6A4F15', label: 'My Listings' },
-              { icon: <BarChart3 size={22} color="#3B82F6" strokeWidth={2} />, bg: '#3B82F615',  label: 'Analytics' },
-              { icon: <MessageSquare size={22} color="#A855F7" strokeWidth={2} />, bg: '#A855F715', label: 'Messages' },
-            ].map(({ icon, bg, label }) => (
-              <TouchableOpacity key={label} style={styles.quickItem}>
+              { icon: <Users size={22} color="#2D6A4F" strokeWidth={2} />, bg: '#2D6A4F15', label: 'Agents Directory', onPress: () => navigation.navigate('agentsDirectory') },
+              { icon: <FileText size={22} color="#3B82F6" strokeWidth={2} />, bg: '#3B82F615', label: 'My Listings', onPress: () => navigation.navigate('myListings') },
+              { icon: <MessageSquare size={22} color="#A855F7" strokeWidth={2} />, bg: '#A855F715', label: 'Messages', onPress: () => navigation.navigate('messages') },
+            ].map(({ icon, bg, label, onPress }) => (
+              <TouchableOpacity key={label} style={styles.quickItem} onPress={onPress} activeOpacity={0.75}>
                 <View style={[styles.quickIcon, { backgroundColor: bg }]}>{icon}</View>
                 <Text style={styles.quickLabel}>{label}</Text>
               </TouchableOpacity>
@@ -552,9 +614,12 @@ export default function BuilderDashboard({
 
             {pendingItems.slice(0, 3).map((item) => {
               const isAgentReq = item.itemType === 'agent_request';
-              const thumb = isAgentReq
-                ? getImageUrl(item.property_image) || DEFAULT_PROPERTY_IMAGE
-                : getImageUrl(item.property_images?.[0] || item.property_image) || DEFAULT_PROPERTY_IMAGE;
+              const isAgentConn = item.itemType === 'agent_connection';
+              const thumb = isAgentConn
+                ? getImageUrl(item.agent_avatar) || DEFAULT_PROFILE_IMAGE
+                : isAgentReq
+                  ? getImageUrl(item.property_image) || DEFAULT_PROPERTY_IMAGE
+                  : getImageUrl(item.property_images?.[0] || item.property_image) || DEFAULT_PROPERTY_IMAGE;
               const isBusy = processingKey === item.uniqueKey;
 
               const CardContainer = isAgentReq ? TouchableOpacity : View;
@@ -576,16 +641,16 @@ export default function BuilderDashboard({
                       <View
                         style={[
                           styles.inquiryTypeBadge,
-                          isAgentReq ? styles.agentTypeBadge : styles.buyerTypeBadge,
+                          (isAgentReq || isAgentConn) ? styles.agentTypeBadge : styles.buyerTypeBadge,
                         ]}
                       >
                         <Text
                           style={[
                             styles.inquiryTypeText,
-                            isAgentReq ? styles.agentTypeText : styles.buyerTypeText,
+                            (isAgentReq || isAgentConn) ? styles.agentTypeText : styles.buyerTypeText,
                           ]}
                         >
-                          {isAgentReq ? 'Agent Request' : 'Buyer Inquiry'}
+                          {isAgentConn ? 'Connection Request' : isAgentReq ? 'Agent Request' : 'Buyer Inquiry'}
                         </Text>
                       </View>
                       <Text style={styles.inquiryDateInline}>
@@ -594,28 +659,32 @@ export default function BuilderDashboard({
                     </View>
 
                     <Text style={styles.inquiryPropertyTitle} numberOfLines={1}>
-                      {item.property_title || 'Property'}
+                      {isAgentConn ? (item.agent_name || 'Agent') : (item.property_title || 'Property')}
                     </Text>
 
                     <View style={styles.inquiryUserRow}>
-                      {isAgentReq ? (
+                      {(isAgentReq || isAgentConn) ? (
                         <Briefcase size={13} color="#2D6A4F" strokeWidth={2} />
                       ) : (
                         <User size={13} color="#6B7280" strokeWidth={2} />
                       )}
                       <Text style={styles.inquiryUserName} numberOfLines={1}>
-                        {isAgentReq
-                          ? `${item.agent_name || 'Agent'}${item.agent_phone ? ` · ${item.agent_phone}` : ''}`
-                          : item.user_name || 'Buyer'}
+                        {isAgentConn
+                          ? [item.professional_title || 'Real Estate Agent', item.agent_city].filter(Boolean).join(' · ')
+                          : isAgentReq
+                            ? `${item.agent_name || 'Agent'}${item.agent_phone ? ` · ${item.agent_phone}` : ''}`
+                            : item.user_name || 'Buyer'}
                       </Text>
                     </View>
 
                     <Text style={styles.inquiryMessage} numberOfLines={2}>
-                      {isAgentReq
-                        ? `Submitted "${item.property_title}" for your approval${
-                            item.property_city ? ` · ${item.property_city}` : ''
-                          }`
-                        : `"${item.initial_message || ''}"`}
+                      {isAgentConn
+                        ? 'Wants to connect and work with your team'
+                        : isAgentReq
+                          ? `Submitted "${item.property_title}" for your approval${
+                              item.property_city ? ` · ${item.property_city}` : ''
+                            }`
+                          : `"${item.initial_message || ''}"`}
                     </Text>
 
                     <View style={styles.inquiryActions}>
@@ -623,9 +692,11 @@ export default function BuilderDashboard({
                         style={styles.rejectButton}
                         disabled={isBusy}
                         onPress={() =>
-                          isAgentReq
-                            ? handleRejectAgentRequest(item.id)
-                            : handleRejectInquiry(item.id)
+                          isAgentConn
+                            ? handleRejectConnectionRequest(item.id)
+                            : isAgentReq
+                              ? handleRejectAgentRequest(item.id)
+                              : handleRejectInquiry(item.id)
                         }
                       >
                         <X size={15} color="#DC2626" strokeWidth={2.2} />
@@ -635,9 +706,11 @@ export default function BuilderDashboard({
                         style={styles.acceptButton}
                         disabled={isBusy}
                         onPress={() =>
-                          isAgentReq
-                            ? handleApproveAgentRequest(item.id)
-                            : handleAcceptInquiry(item.id)
+                          isAgentConn
+                            ? handleAcceptConnectionRequest(item.id)
+                            : isAgentReq
+                              ? handleApproveAgentRequest(item.id)
+                              : handleAcceptInquiry(item.id)
                         }
                       >
                         <Check size={15} color="#FFF" strokeWidth={2.2} />

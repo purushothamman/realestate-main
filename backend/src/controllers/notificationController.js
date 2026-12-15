@@ -8,25 +8,90 @@ exports.getNotifications = async (req, res) => {
         const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
 
         const [rows] = await pool.query(
-            `SELECT id, type, title, body, related_entity_type, related_entity_id, is_read, read_at, created_at
-             FROM notifications
-             WHERE user_id = ?
-             ORDER BY created_at DESC
+            `SELECT n.id, n.type, n.title, n.body, n.related_entity_type, n.related_entity_id,
+                    n.is_read, n.read_at, n.created_at,
+                    i.status AS inquiry_status, i.initial_message AS inquiry_message,
+                    buyer.id AS buyer_id, buyer.name AS buyer_name, buyer.email AS buyer_email,
+                    buyer.phone AS buyer_phone, buyer.profile_image AS buyer_avatar,
+                    p.id AS prop_id, p.title AS prop_title, p.price AS prop_price,
+                    p.city AS prop_city, p.address AS prop_address, p.listing_type AS prop_listing_type,
+                    (SELECT image_url FROM property_images pi WHERE pi.property_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) AS prop_image,
+                    (SELECT c.id FROM chats c WHERE c.inquiry_id = i.id LIMIT 1) AS chat_id,
+                    bar.status AS bar_status, bar.initiated_by AS bar_initiated_by,
+                    bar_other.id AS bar_other_id, bar_other.name AS bar_other_name,
+                    bar_other.email AS bar_other_email, bar_other.phone AS bar_other_phone,
+                    bar_other.role AS bar_other_role, bar_other.profile_image AS bar_other_avatar
+             FROM notifications n
+             LEFT JOIN inquiries i ON n.related_entity_type = 'inquiry' AND n.related_entity_id = i.id
+             LEFT JOIN users buyer ON buyer.id = i.user_id
+             LEFT JOIN properties p ON p.id = i.property_id
+             LEFT JOIN builder_agent_requests bar ON n.related_entity_type = 'builder_agent_request' AND n.related_entity_id = bar.id
+             LEFT JOIN users bar_other ON bar_other.id = CASE
+                 WHEN bar.id IS NULL THEN NULL
+                 WHEN n.user_id = bar.builder_id THEN bar.agent_id
+                 ELSE bar.builder_id
+             END
+             WHERE n.user_id = ?
+             ORDER BY n.created_at DESC
              LIMIT ? OFFSET ?`,
             [userId, limit, offset]
         );
 
-        const list = (rows || []).map((r) => ({
-            id: r.id,
-            type: r.type,
-            title: r.title,
-            body: r.body,
-            relatedEntityType: r.related_entity_type,
-            relatedEntityId: r.related_entity_id,
-            isRead: Boolean(r.is_read),
-            readAt: r.read_at,
-            createdAt: r.created_at,
-        }));
+        const list = (rows || []).map((r) => {
+            let sender = null;
+            if (r.buyer_id) {
+                sender = {
+                    id: r.buyer_id,
+                    name: r.buyer_name || 'Buyer',
+                    email: r.buyer_email || '',
+                    phone: r.buyer_phone || '',
+                    role: 'Buyer',
+                    avatar: r.buyer_avatar || null,
+                };
+            } else if (r.bar_other_id) {
+                sender = {
+                    id: r.bar_other_id,
+                    name: r.bar_other_name || (r.bar_other_role === 'builder' ? 'Builder' : 'Agent'),
+                    email: r.bar_other_email || '',
+                    phone: r.bar_other_phone || '',
+                    role: r.bar_other_role === 'builder' ? 'Builder' : 'Agent',
+                    avatar: r.bar_other_avatar || null,
+                };
+            }
+
+            return {
+                id: r.id,
+                type: r.type,
+                title: r.title,
+                body: r.body,
+                relatedEntityType: r.related_entity_type,
+                relatedEntityId: r.related_entity_id,
+                isRead: Boolean(r.is_read),
+                readAt: r.read_at,
+                createdAt: r.created_at,
+                sender,
+                property: r.prop_id
+                    ? {
+                        id: r.prop_id,
+                        title: r.prop_title,
+                        price: r.prop_price,
+                        city: r.prop_city,
+                        address: r.prop_address,
+                        type: r.prop_listing_type,
+                        image: r.prop_image || null,
+                    }
+                    : null,
+                offerAmount:
+                    r.type === 'user_inquiry' && r.prop_price !== null && r.prop_price !== undefined
+                        ? Number(r.prop_price)
+                        : null,
+                inquiryStatus: r.inquiry_status || null,
+                inquiryMessage: r.inquiry_message || null,
+                chatId: r.chat_id || null,
+                requestStatus: r.bar_status || null,
+                initiatedBy: r.bar_initiated_by || null,
+            };
+        });
 
         const [countRows] = await pool.query(
             "SELECT COUNT(*) AS unreadCount FROM notifications WHERE user_id = ? AND is_read = FALSE",
@@ -234,7 +299,10 @@ exports.getNotificationDetail = async (req, res) => {
             const [inqRows] = await pool.query(
                 `SELECT i.user_id, i.property_id, i.status, i.initial_message,
                         p.id as prop_id, p.title as prop_title, p.price as prop_price,
-                        p.city as prop_city, p.address as prop_address, p.listing_type as prop_listing_type,
+                        p.city as prop_city, p.address as prop_address, p.state as prop_state,
+                        p.listing_type as prop_listing_type, p.bedrooms as prop_bedrooms,
+                        p.bathrooms as prop_bathrooms, p.area_sqft as prop_area_sqft,
+                        p.description as prop_description, p.status as prop_status,
                         (SELECT image_url FROM property_images pi WHERE pi.property_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) as prop_image,
                         u.id as buyer_id, u.name as buyer_name, u.email as buyer_email, u.phone as buyer_phone, u.profile_image as buyer_avatar,
                         (SELECT id FROM chats c WHERE c.inquiry_id = i.id LIMIT 1) as chat_id
@@ -251,6 +319,10 @@ exports.getNotificationDetail = async (req, res) => {
                 result.status = inq.status || 'pending';
                 result.initialMessage = inq.initial_message || notif.body;
                 result.chatId = inq.chat_id || null;
+                result.offerAmount =
+                    inq.prop_price !== null && inq.prop_price !== undefined
+                        ? Number(inq.prop_price)
+                        : null;
 
                 if (inq.buyer_id) {
                     result.sender = {
@@ -269,6 +341,12 @@ exports.getNotificationDetail = async (req, res) => {
                         price: inq.prop_price,
                         city: inq.prop_city,
                         address: inq.prop_address,
+                        state: inq.prop_state,
+                        bedrooms: inq.prop_bedrooms,
+                        bathrooms: inq.prop_bathrooms,
+                        area_sqft: inq.prop_area_sqft,
+                        description: inq.prop_description,
+                        status: inq.prop_status,
                         type: inq.prop_listing_type,
                         image: inq.prop_image || null,
                     };

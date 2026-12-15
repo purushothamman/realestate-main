@@ -23,7 +23,7 @@ import {
     Clock,
     MapPin,
 } from 'lucide-react-native';
-import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
 import { useNotifications } from '../../../context/NotificationsContext';
 
 export default function BuilderInquiriesScreen({ navigation, onBack }) {
@@ -44,9 +44,10 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                 'Content-Type': 'application/json',
             };
 
-            const [inqRes, reqRes] = await Promise.allSettled([
+            const [inqRes, reqRes, connRes] = await Promise.allSettled([
                 fetch(`${API_BASE_URL}/inquiries/builder?status=pending`, { method: 'GET', headers }),
                 fetch(`${API_BASE_URL}/property-requests/builder?status=pending`, { method: 'GET', headers }),
+                fetch(`${API_BASE_URL}/builder/agent-requests?status=pending`, { method: 'GET', headers }),
             ]);
 
             const combined = [];
@@ -65,6 +66,15 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                 if (reqData?.success && Array.isArray(reqData.requests)) {
                     reqData.requests.forEach((reqItem) => {
                         combined.push({ ...reqItem, itemType: 'agent_request', uniqueKey: `agent-${reqItem.id}` });
+                    });
+                }
+            }
+
+            if (connRes.status === 'fulfilled' && connRes.value.ok) {
+                const connData = await connRes.value.json().catch(() => null);
+                if (connData?.success && Array.isArray(connData.requests)) {
+                    connData.requests.forEach((connItem) => {
+                        combined.push({ ...connItem, itemType: 'agent_connection', uniqueKey: `conn-${connItem.id}` });
                     });
                 }
             }
@@ -173,6 +183,39 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
         }
     };
 
+    const handleConnectionRequestAction = async (requestId, action) => {
+        const key = `conn-${requestId}`;
+        try {
+            setProcessingKey(key);
+            const token = await AsyncStorage.getItem('authToken');
+            const response = await fetch(`${API_BASE_URL}/builder/agent-requests/${requestId}/${action}`, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json',
+                },
+            });
+            const data = await response.json();
+            if (response.ok && data.success) {
+                setInquiries(prev => prev.filter(inv => inv.uniqueKey !== key));
+                Alert.alert(
+                    'Success',
+                    action === 'accept'
+                        ? 'Agent connection request accepted.'
+                        : 'Agent connection request declined.'
+                );
+                refreshUnreadCount();
+            } else {
+                Alert.alert('Error', data.message || `Failed to ${action} request`);
+            }
+        } catch (error) {
+            console.error(`${action} connection request error:`, error);
+            Alert.alert('Error', `Failed to ${action} connection request`);
+        } finally {
+            setProcessingKey(null);
+        }
+    };
+
     const navigateToChat = (chatId, inquiryId) => {
         navigation.navigate('chat', { chatId, inquiryId });
     };
@@ -218,13 +261,18 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                 ) : (
                     inquiries.map((inquiry) => {
                         const isAgentReq = inquiry.itemType === 'agent_request';
+                        const isAgentConn = inquiry.itemType === 'agent_connection';
                         const isBusy = processingKey === inquiry.uniqueKey;
-                        const imageUrl = isAgentReq
-                            ? getImageUrl(inquiry.property_image) || DEFAULT_PROPERTY_IMAGE
-                            : getImageUrl(inquiry.property_images?.[0] || inquiry.property_image) || DEFAULT_PROPERTY_IMAGE;
-                        const locationLabel = [inquiry.property_city, inquiry.property_state].filter(Boolean).join(', ');
+                        const imageUrl = isAgentConn
+                            ? getImageUrl(inquiry.agent_avatar) || DEFAULT_PROFILE_IMAGE
+                            : isAgentReq
+                                ? getImageUrl(inquiry.property_image) || DEFAULT_PROPERTY_IMAGE
+                                : getImageUrl(inquiry.property_images?.[0] || inquiry.property_image) || DEFAULT_PROPERTY_IMAGE;
+                        const locationLabel = isAgentConn
+                            ? inquiry.agent_city || ''
+                            : [inquiry.property_city, inquiry.property_state].filter(Boolean).join(', ');
                         const formattedPrice =
-                            inquiry.property_price != null && inquiry.property_price !== ''
+                            !isAgentConn && inquiry.property_price != null && inquiry.property_price !== ''
                                 ? `₹${Number(inquiry.property_price).toLocaleString('en-IN')}`
                                 : null;
 
@@ -248,16 +296,16 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                                             <View
                                                 style={[
                                                     styles.sourceBadge,
-                                                    isAgentReq ? styles.agentBadge : styles.buyerBadge,
+                                                    (isAgentReq || isAgentConn) ? styles.agentBadge : styles.buyerBadge,
                                                 ]}
                                             >
                                                 <Text
                                                     style={[
                                                         styles.sourceBadgeText,
-                                                        isAgentReq ? styles.agentBadgeText : styles.buyerBadgeText,
+                                                        (isAgentReq || isAgentConn) ? styles.agentBadgeText : styles.buyerBadgeText,
                                                     ]}
                                                 >
-                                                    {isAgentReq ? 'Agent Request' : 'Buyer Inquiry'}
+                                                    {isAgentConn ? 'Connection Request' : isAgentReq ? 'Agent Request' : 'Buyer Inquiry'}
                                                 </Text>
                                             </View>
                                             {formattedPrice && (
@@ -266,34 +314,38 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                                         </View>
 
                                         <Text style={styles.propertyTitle} numberOfLines={1}>
-                                            {inquiry.property_title}
+                                            {isAgentConn ? (inquiry.agent_name || 'Agent') : inquiry.property_title}
                                         </Text>
 
                                         <View style={styles.userRow}>
-                                            {isAgentReq ? (
+                                            {(isAgentReq || isAgentConn) ? (
                                                 <Briefcase size={14} color="#2D6A4F" />
                                             ) : (
                                                 <User size={14} color="#6B7280" />
                                             )}
                                             <Text style={styles.userName} numberOfLines={1}>
-                                                {isAgentReq
-                                                    ? `${inquiry.agent_name || 'Agent'}${
-                                                          inquiry.agent_phone ? ` · ${inquiry.agent_phone}` : ''
-                                                      }`
-                                                    : inquiry.user_name}
+                                                {isAgentConn
+                                                    ? [inquiry.professional_title || 'Real Estate Agent', inquiry.agency_name].filter(Boolean).join(' · ')
+                                                    : isAgentReq
+                                                        ? `${inquiry.agent_name || 'Agent'}${
+                                                              inquiry.agent_phone ? ` · ${inquiry.agent_phone}` : ''
+                                                          }`
+                                                        : inquiry.user_name}
                                             </Text>
                                         </View>
 
-                                        {isAgentReq && inquiry.agent_email ? (
+                                        {(isAgentReq || isAgentConn) && (inquiry.agent_email || inquiry.agent_phone) ? (
                                             <Text style={styles.agentMeta} numberOfLines={1}>
-                                                {inquiry.agent_email}
+                                                {[inquiry.agent_phone, inquiry.agent_email].filter(Boolean).join(' · ')}
                                             </Text>
                                         ) : null}
 
                                         <Text style={styles.message} numberOfLines={2}>
-                                            {isAgentReq
-                                                ? 'Submitted property listing for your approval'
-                                                : `"${inquiry.initial_message}"`}
+                                            {isAgentConn
+                                                ? 'Wants to connect and work with your team'
+                                                : isAgentReq
+                                                    ? 'Submitted property listing for your approval'
+                                                    : `"${inquiry.initial_message}"`}
                                         </Text>
 
                                         <View style={styles.timeRow}>
@@ -314,7 +366,7 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                                 </TouchableOpacity>
 
                                 <View style={styles.cardActions}>
-                                    {!isAgentReq && inquiry.status === 'accepted' ? (
+                                    {!isAgentReq && !isAgentConn && inquiry.status === 'accepted' ? (
                                         <TouchableOpacity
                                             style={styles.chatButton}
                                             onPress={() => navigateToChat(inquiry.chat_id, inquiry.id)}
@@ -327,9 +379,11 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                                             <TouchableOpacity
                                                 style={styles.rejectButton}
                                                 onPress={() =>
-                                                    isAgentReq
-                                                        ? handleAgentRequestAction(inquiry.id, 'reject')
-                                                        : handleAction(inquiry.id, 'reject')
+                                                    isAgentConn
+                                                        ? handleConnectionRequestAction(inquiry.id, 'reject')
+                                                        : isAgentReq
+                                                            ? handleAgentRequestAction(inquiry.id, 'reject')
+                                                            : handleAction(inquiry.id, 'reject')
                                                 }
                                                 disabled={isBusy}
                                             >
@@ -339,9 +393,11 @@ export default function BuilderInquiriesScreen({ navigation, onBack }) {
                                             <TouchableOpacity
                                                 style={styles.acceptButton}
                                                 onPress={() =>
-                                                    isAgentReq
-                                                        ? handleAgentRequestAction(inquiry.id, 'approve')
-                                                        : handleAction(inquiry.id, 'accept')
+                                                    isAgentConn
+                                                        ? handleConnectionRequestAction(inquiry.id, 'accept')
+                                                        : isAgentReq
+                                                            ? handleAgentRequestAction(inquiry.id, 'approve')
+                                                            : handleAction(inquiry.id, 'accept')
                                                 }
                                                 disabled={isBusy}
                                             >

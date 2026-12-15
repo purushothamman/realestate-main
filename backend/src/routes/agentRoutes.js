@@ -34,6 +34,22 @@ router.get(
     agent.getMyBuilders
 );
 
+// GET /api/agent/builders — directory of all registered builders + connection status
+router.get(
+    "/builders",
+    protect,
+    allow("agent"),
+    agent.getBuildersDirectory
+);
+
+// POST /api/agent/builders/:builderId/request — send connection request to a builder
+router.post(
+    "/builders/:builderId/request",
+    protect,
+    allow("agent"),
+    agent.requestBuilder
+);
+
 // GET /api/agent/dashboard-stats
 router.get(
     "/dashboard-stats",

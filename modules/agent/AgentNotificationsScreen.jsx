@@ -17,6 +17,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, getImageUrl } from '../../utils/api';
+import { useNotifications } from '../../context/NotificationsContext';
 import {
   View, Text, TextInput, StyleSheet, TouchableOpacity,
   FlatList, ScrollView, Image, Modal, Alert,
@@ -114,7 +115,7 @@ const NOTIFS_SEED = [
 const TYPE_META = {
   hire_request: { label: 'Hire Request', icon: Briefcase, color: T.purple, bg: T.purpleBg, border: T.purpleBdr },
   property_assignment: { label: 'Assignment', icon: Building2, color: T.g700, bg: T.g100, border: T.g200 },
-  user_inquiry: { label: 'Inquiry', icon: MessageSquare, color: T.blue, bg: T.blueBg, border: T.blueBdr },
+  user_inquiry: { label: 'Offer / Inquiry', icon: MessageSquare, color: T.blue, bg: T.blueBg, border: T.blueBdr },
   hire_response: { label: 'Hire Response', icon: Briefcase, color: T.purple, bg: T.purpleBg, border: T.purpleBdr },
   property_submission: { label: 'Submission', icon: Building2, color: T.g700, bg: T.g100, border: T.g200 },
   property_approved: { label: 'Approved', icon: CheckCircle2, color: T.g700, bg: T.g100, border: T.g200 },
@@ -152,6 +153,13 @@ const fmtFull = (iso) => {
   const d = new Date(iso);
   return d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
     + ' at ' + d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+};
+
+const fmtOfferAmount = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return `₹${num.toLocaleString('en-IN')}`;
 };
 
 /* ═══════════════════════════════════════════════════════════
@@ -303,7 +311,15 @@ function NotificationList({ notifs, onOpen, onMarkAllRead, onBack }) {
         <View style={nl.inner}>
           {/* Avatar + type icon */}
           <View style={nl.avatarWrap}>
-            <Image source={{ uri: item.sender.avatar }} style={nl.avatar} />
+            {item.sender?.avatar ? (
+              <Image source={{ uri: item.sender.avatar }} style={nl.avatar} />
+            ) : (
+              <View style={[nl.avatar, { backgroundColor: T.g600, justifyContent: 'center', alignItems: 'center' }]}>
+                <Text style={{ color: T.white, fontSize: 18, fontWeight: '800' }}>
+                  {(item.sender?.name || '?').charAt(0).toUpperCase()}
+                </Text>
+              </View>
+            )}
             <View style={[nl.typeIcon, { backgroundColor: meta.bg, borderColor: meta.border }]}>
               <TIcon color={meta.color} size={11} strokeWidth={2.5} />
             </View>
@@ -321,10 +337,15 @@ function NotificationList({ notifs, onOpen, onMarkAllRead, onBack }) {
             <Text style={[nl.summary, !item.read && nl.summaryBold]} numberOfLines={2}>
               {item.summary}
             </Text>
-            {item.property && (
+            {(item.property || (item.type === 'user_inquiry' && fmtOfferAmount(item.offerAmount))) && (
               <View style={nl.propHint}>
                 <Home color={T.g600} size={11} strokeWidth={2} />
-                <Text style={nl.propHintTxt} numberOfLines={1}>{item.property.name}</Text>
+                <Text style={nl.propHintTxt} numberOfLines={1}>
+                  {[
+                    item.property?.name,
+                    item.type === 'user_inquiry' ? fmtOfferAmount(item.offerAmount ?? item.property?.price) : null,
+                  ].filter(Boolean).join(' • ')}
+                </Text>
               </View>
             )}
             <View style={nl.bottomRow}>
@@ -496,9 +517,21 @@ const nl = StyleSheet.create({
 /* ═══════════════════════════════════════════════════════════
    NOTIFICATION DETAIL
 ═══════════════════════════════════════════════════════════ */
-function NotificationDetail({ notif, onBack, onAction }) {
+function NotificationDetail({ notif, onBack, onAction, navigation }) {
   const [localStatus, setLocalStatus] = useState(notif.status);
   const [actioning, setActioning] = useState(null);  // 'accept' | 'reject'
+
+  const formattedOffer = fmtOfferAmount(notif.offerAmount ?? notif.property?.price);
+
+  const openOfferChat = useCallback(() => {
+    const chatId = notif.chatId;
+    const inquiryId = notif.inquiryId || (notif.type === 'user_inquiry' ? notif.relatedEntityId : null);
+    if (!chatId && !inquiryId) {
+      Alert.alert('Chat Unavailable', 'No active chat session was found for this offer.');
+      return;
+    }
+    navigation?.navigate('chat', { chatId, inquiryId });
+  }, [navigation, notif.chatId, notif.inquiryId, notif.relatedEntityId, notif.type]);
 
   const meta = TYPE_META[notif.type] || TYPE_META._default;
   const TIcon = meta.icon;
@@ -540,9 +573,46 @@ function NotificationDetail({ notif, onBack, onAction }) {
     }
   };
 
-  const handleReply = useCallback((text) => {
-    Alert.alert('Reply Sent', `Your message has been sent to ${notif.sender.name}.`);
-  }, [notif.sender.name]);
+  const handleReply = useCallback(async (text) => {
+    const trimmed = (text || '').trim();
+    if (!trimmed) return;
+    if (!notif.chatId) {
+      if (notif.inquiryId || notif.relatedEntityId) {
+        openOfferChat();
+      } else {
+        Alert.alert('Error', 'Chat session not found for this offer.');
+      }
+      return;
+    }
+    try {
+      const token = await AsyncStorage.getItem('authToken');
+      if (!token) {
+        Alert.alert('Error', 'Please log in again to reply.');
+        return;
+      }
+      const resp = await fetch(`${API_BASE_URL}/chats/${notif.chatId}`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ message: trimmed }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.message || 'Failed to send reply');
+      Alert.alert(
+        'Reply Sent',
+        `Your message was sent to ${notif.sender.name}.`,
+        [
+          { text: 'Open Chat', onPress: openOfferChat },
+          { text: 'OK', style: 'cancel' },
+        ]
+      );
+    } catch (err) {
+      console.error('handleReply error:', err);
+      Alert.alert('Error', err.message || 'Failed to send reply');
+    }
+  }, [notif.chatId, notif.inquiryId, notif.relatedEntityId, notif.sender.name, openOfferChat]);
 
   return (
     <View style={ss.root}>
@@ -592,14 +662,18 @@ function NotificationDetail({ notif, onBack, onAction }) {
                 <Text style={[dv.contactTxt, { fontWeight: '700', color: T.g800 }]}>{notif.builder.company_name}</Text>
               </View>
             )}
-            <View style={dv.contactLine}>
-              <Phone color={T.n500} size={13} strokeWidth={2} />
-              <Text style={dv.contactTxt}>{notif.sender.phone}</Text>
-            </View>
-            <View style={dv.contactLine}>
-              <Mail color={T.n500} size={13} strokeWidth={2} />
-              <Text style={dv.contactTxt}>{notif.sender.email}</Text>
-            </View>
+            {!!notif.sender.phone && (
+              <View style={dv.contactLine}>
+                <Phone color={T.n500} size={13} strokeWidth={2} />
+                <Text style={dv.contactTxt}>{notif.sender.phone}</Text>
+              </View>
+            )}
+            {!!notif.sender.email && (
+              <View style={dv.contactLine}>
+                <Mail color={T.n500} size={13} strokeWidth={2} />
+                <Text style={dv.contactTxt}>{notif.sender.email}</Text>
+              </View>
+            )}
           </View>
         </View>
 
@@ -654,22 +728,36 @@ function NotificationDetail({ notif, onBack, onAction }) {
           <>
             <Text style={[dv.secLabel, { marginTop: 20 }]}>RELATED PROPERTY</Text>
             <View style={dv.propCard}>
-              <Image source={{ uri: getImageUrl(notif.property.image) }} style={dv.propImg} resizeMode="cover" />
+              <Image
+                source={{ uri: getImageUrl(notif.property.image) || notif.property.image || 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800' }}
+                style={dv.propImg}
+                resizeMode="cover"
+              />
               <View style={dv.propImgOverlay} />
               <View style={dv.propTypeBadge}>
-                <Text style={dv.propTypeTxt}>{notif.property.type}</Text>
+                <Text style={dv.propTypeTxt}>{notif.property.type || 'Residential'}</Text>
               </View>
               <View style={dv.propBody}>
                 <Text style={dv.propName}>{notif.property.name}</Text>
-                <View style={dv.propRow}>
-                  <MapPin color={T.n500} size={12} strokeWidth={2} />
-                  <Text style={dv.propLoc}>{notif.property.location}</Text>
-                </View>
-                <View style={dv.propStatRow}>
-                  <View style={dv.propStat}>
-                    <Home color={T.g600} size={12} strokeWidth={2} />
-                    <Text style={dv.propStatTxt}>{notif.property.units} Units</Text>
+                {!!notif.property.location && (
+                  <View style={dv.propRow}>
+                    <MapPin color={T.n500} size={12} strokeWidth={2} />
+                    <Text style={dv.propLoc}>{notif.property.location}</Text>
                   </View>
+                )}
+                <View style={[dv.propStatRow, { gap: 8, flexWrap: 'wrap' }]}>
+                  {fmtOfferAmount(notif.property.price) && (
+                    <View style={dv.propStat}>
+                      <TrendingUp color={T.g600} size={12} strokeWidth={2} />
+                      <Text style={dv.propStatTxt}>{fmtOfferAmount(notif.property.price)}</Text>
+                    </View>
+                  )}
+                  {notif.property.units > 0 && (
+                    <View style={dv.propStat}>
+                      <Home color={T.g600} size={12} strokeWidth={2} />
+                      <Text style={dv.propStatTxt}>{notif.property.units} Units</Text>
+                    </View>
+                  )}
                 </View>
               </View>
             </View>
@@ -746,10 +834,43 @@ function NotificationDetail({ notif, onBack, onAction }) {
           </>
         )}
 
-        {/* ── Reply (Inquiry) ── */}
+        {/* ── Buyer Offer Summary ── */}
         {notif.type === 'user_inquiry' && (
           <>
-            <Text style={[dv.secLabel, { marginTop: 20 }]}>REPLY TO INQUIRY</Text>
+            <Text style={[dv.secLabel, { marginTop: 20 }]}>OFFER SUMMARY</Text>
+            <View style={dv.offerCard}>
+              {[
+                { label: 'Offer Amount', value: formattedOffer || 'Not specified', Icon: TrendingUp },
+                { label: 'Property', value: notif.property?.name || 'Property Inquiry', Icon: Home },
+                { label: 'Buyer', value: notif.sender?.name || 'Buyer', Icon: BadgeCheck },
+                { label: 'Offer Submitted', value: fmtFull(notif.createdAt), Icon: CalendarDays },
+              ].map(({ label, value, Icon: OI }) => (
+                <View key={label} style={dv.offerRow}>
+                  <View style={dv.offerIconBox}><OI color={T.g700} size={16} strokeWidth={2} /></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={dv.offerLabel}>{label}</Text>
+                    <Text style={dv.offerValue}>{value}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </>
+        )}
+
+        {/* ── Reply & Chat (Inquiry / Offer) ── */}
+        {notif.type === 'user_inquiry' && (
+          <>
+            {(notif.chatId || notif.inquiryId || notif.relatedEntityId) && (
+              <TouchableOpacity
+                style={[dv.acceptBtn, { marginTop: 18 }]}
+                onPress={openOfferChat}
+                activeOpacity={0.85}
+              >
+                <MessageSquare color={T.white} size={17} strokeWidth={2.5} />
+                <Text style={dv.acceptTxt}>Open Offer Chat</Text>
+              </TouchableOpacity>
+            )}
+            <Text style={[dv.secLabel, { marginTop: 20 }]}>REPLY TO OFFER</Text>
             <ReplyInput onSend={handleReply} />
           </>
         )}
@@ -758,7 +879,23 @@ function NotificationDetail({ notif, onBack, onAction }) {
         {notif.property && (
           <TouchableOpacity
             style={dv.viewPropBtn}
-            onPress={() => Alert.alert('Navigate', `Opening ${notif.property.name}…`)}
+            onPress={() => {
+              if (navigation) {
+                navigation.navigate('propertyDetail', {
+                  property: notif._fullProperty || {
+                    id: notif.property.id,
+                    title: notif.property.name,
+                    price: notif.property.price,
+                    city: notif.property.city,
+                    address: notif.property.location,
+                    listing_type: notif.property.type,
+                    images: notif.property.image ? [notif.property.image] : [],
+                  },
+                });
+              } else {
+                Alert.alert('Property Details', notif.property.name);
+              }
+            }}
             activeOpacity={0.85}
           >
             <Eye color={T.g800} size={17} strokeWidth={2.5} />
@@ -989,6 +1126,7 @@ const mn = StyleSheet.create({
    ROOT EXPORT – wires list ↔ detail navigation
 ═══════════════════════════════════════════════════════════ */
 export default function AgentNotificationsScreen({ navigation, onBack }) {
+  const { setUnreadCount, markNotificationRead, markAllNotificationsRead, refreshUnreadCount } = useNotifications();
   const [notifs, setNotifs] = useState([]);
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1008,46 +1146,63 @@ export default function AgentNotificationsScreen({ navigation, onBack }) {
           type: n.type || 'hire_request',
           read: n.isRead,
           createdAt: n.createdAt,
-          status: 'pending',
+          status: n.requestStatus || n.inquiryStatus || 'pending',
+          initiatedBy: n.initiatedBy || null,
           relatedEntityId: n.relatedEntityId,
-          sender: {
-            name: n.title || 'Builder',
-            role: 'Builder',
-            avatar: 'https://i.pravatar.cc/150?img=57',
+          inquiryId: n.relatedEntityType === 'inquiry' ? n.relatedEntityId : null,
+          chatId: n.chatId || null,
+          offerAmount: n.offerAmount ?? n.property?.price ?? null,
+          sender: n.sender ? {
+            id: n.sender.id,
+            name: n.sender.name || 'Buyer',
+            role: n.sender.role || 'Buyer',
+            avatar: n.sender.avatar ? getImageUrl(n.sender.avatar) : null,
+            email: n.sender.email || '',
+            phone: n.sender.phone || '',
+          } : {
+            name: n.title || (n.type === 'user_inquiry' ? 'Buyer' : 'Builder'),
+            role: n.type === 'user_inquiry' ? 'Buyer' : 'Builder',
+            avatar: null,
             email: '',
             phone: '',
           },
           summary: n.body || n.title || '',
-          message: n.body || '',
-          property: null,
+          message: n.inquiryMessage || n.body || '',
+          property: n.property ? {
+            id: n.property.id,
+            name: n.property.title,
+            location: [n.property.address, n.property.city].filter(Boolean).join(', '),
+            type: n.property.type || 'Residential',
+            price: n.property.price,
+            city: n.property.city,
+            image: n.property.image ? getImageUrl(n.property.image) : null,
+          } : null,
           offer: null,
         }));
         setNotifs(mapped);
+        const computedUnread =
+          typeof data.unreadCount === 'number'
+            ? data.unreadCount
+            : mapped.filter((x) => !x.read).length;
+        setUnreadCount(computedUnread);
       }
     } catch (err) {
       console.error('fetchNotifications error:', err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [setUnreadCount]);
 
   useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
 
   const openDetail = useCallback(async (notif) => {
-    // Mark as read on backend
-    try {
-      const token = await AsyncStorage.getItem('authToken');
-      if (token) {
-        fetch(`${API_BASE_URL}/notifications/${notif.id}/read`, {
-          method: 'PATCH',
-          headers: { 'Authorization': `Bearer ${token}` },
-        }).catch(() => { });
-      }
-    } catch (_) { }
+    if (!notif.read) {
+      markNotificationRead(notif.id, { wasUnread: true });
+    }
     setNotifs(p => p.map(n => n.id === notif.id ? { ...n, read: true } : n));
 
     let enriched = { ...notif, read: true };
-    if (notif.type === 'hire_request' && notif.relatedEntityId) {
+    if ((notif.type === 'hire_request' || notif.type === 'hire_response') && notif.relatedEntityId) {
       try {
         const token = await AsyncStorage.getItem('authToken');
         if (token) {
@@ -1074,31 +1229,77 @@ export default function AgentNotificationsScreen({ navigation, onBack }) {
       } catch (err) {
         console.error('Failed to fetch hire request details:', err);
       }
+    } else if (notif.type === 'user_inquiry') {
+      try {
+        const token = await AsyncStorage.getItem('authToken');
+        if (token) {
+          const resp = await fetch(`${API_BASE_URL}/notifications/${notif.id}/detail`, {
+            headers: { 'Authorization': `Bearer ${token}` },
+          });
+          const data = await resp.json();
+          if (data.success && data.detail) {
+            const d = data.detail;
+            const rawPropImg = d.property?.image;
+            const propImgUrl = rawPropImg ? getImageUrl(rawPropImg) : null;
+            enriched = {
+              ...enriched,
+              status: d.status || enriched.status,
+              message: d.initialMessage || enriched.message,
+              chatId: d.chatId || enriched.chatId || null,
+              inquiryId: d.inquiryId || notif.relatedEntityId,
+              offerAmount: d.offerAmount ?? d.property?.price ?? enriched.offerAmount,
+              sender: d.sender ? {
+                ...enriched.sender,
+                id: d.sender.id,
+                name: d.sender.name || enriched.sender?.name,
+                role: 'Buyer',
+                avatar: d.sender.avatar ? getImageUrl(d.sender.avatar) : null,
+                email: d.sender.email || '',
+                phone: d.sender.phone || '',
+              } : enriched.sender,
+              property: d.property ? {
+                id: d.property.id,
+                name: d.property.title,
+                location: [d.property.address, d.property.city].filter(Boolean).join(', '),
+                type: d.property.type || 'Residential',
+                price: d.property.price,
+                city: d.property.city,
+                image: propImgUrl || 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800',
+              } : enriched.property,
+              _fullProperty: d.property ? {
+                id: d.property.id,
+                title: d.property.title,
+                price: d.property.price,
+                city: d.property.city,
+                address: d.property.address,
+                state: d.property.state,
+                bedrooms: d.property.bedrooms,
+                bathrooms: d.property.bathrooms,
+                area_sqft: d.property.area_sqft,
+                description: d.property.description,
+                status: d.property.status,
+                listing_type: d.property.type,
+                images: propImgUrl ? [propImgUrl] : [],
+              } : null,
+            };
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch user inquiry details:', err);
+      }
     }
     setSelected(enriched);
-  }, []);
+  }, [markNotificationRead]);
 
   const markAllRead = useCallback(async () => {
     setNotifs(p => p.map(n => ({ ...n, read: true })));
-    // Mark all as read on backend
-    try {
-      const token = await AsyncStorage.getItem('authToken');
-      if (token) {
-        for (const n of notifs) {
-          if (!n.read) {
-            fetch(`${API_BASE_URL}/notifications/${n.id}/read`, {
-              method: 'PATCH',
-              headers: { 'Authorization': `Bearer ${token}` },
-            }).catch(() => { });
-          }
-        }
-      }
-    } catch (_) { }
-  }, [notifs]);
+    await markAllNotificationsRead();
+  }, [markAllNotificationsRead]);
 
   const handleAction = useCallback((id, newStatus) => {
-    setNotifs(p => p.map(n => n.id === id ? { ...n, status: newStatus } : n));
-  }, []);
+    setNotifs(p => p.map(n => n.id === id ? { ...n, status: newStatus, read: true } : n));
+    refreshUnreadCount();
+  }, [refreshUnreadCount]);
 
   if (loading) {
     return (
@@ -1115,6 +1316,7 @@ export default function AgentNotificationsScreen({ navigation, onBack }) {
         notif={selected}
         onBack={() => setSelected(null)}
         onAction={handleAction}
+        navigation={navigation}
       />
     );
   }

@@ -28,8 +28,16 @@ exports.getDashboard = async (req, res) => {
             [builderId]
         );
 
+        // Pending Agent Connection Requests Count (Agent -> Builder)
+        const [pendingConnRows] = await pool.query(
+            "SELECT COUNT(*) as pending FROM builder_agent_requests WHERE builder_id = ? AND initiated_by = 'agent' AND status = 'pending'",
+            [builderId]
+        );
+
         const pendingUserInquiries = Number(pendingRows[0]?.pending || 0);
-        const pendingAgentRequests = Number(pendingAgentRows[0]?.pending || 0);
+        const pendingAgentRequests =
+            Number(pendingAgentRows[0]?.pending || 0) +
+            Number(pendingConnRows[0]?.pending || 0);
 
         // Get all properties with full details
         const [properties] = await pool.query(
@@ -234,9 +242,11 @@ exports.getHiredAgents = async (req, res) => {
         const builderId = req.user.id;
         const [rows] = await pool.query(
             `SELECT u.id, u.name, u.email, u.phone, u.profile_image,
-                    ba.hired_at
+                    ba.hired_at,
+                    a.professional_title, a.agency_name, a.experience_years, a.city
              FROM builder_agents ba
              JOIN users u ON u.id = ba.agent_id
+             LEFT JOIN agents a ON a.user_id = u.id
              WHERE ba.builder_id = ? AND u.role = 'agent' AND (u.is_blocked = FALSE OR u.is_blocked IS NULL)
              ORDER BY ba.hired_at DESC`,
             [builderId]
@@ -246,11 +256,12 @@ exports.getHiredAgents = async (req, res) => {
             name: r.name,
             email: r.email || '',
             phone: r.phone || '',
-            exp: 0,
+            exp: Number(r.experience_years || 0),
             rating: 0,
             deals: 0,
-            city: '—',
-            spec: 'Agent',
+            city: r.city || '—',
+            spec: r.professional_title || 'Agent',
+            agencyName: r.agency_name || null,
             avatar: r.profile_image || null,
         }));
         res.json({ success: true, agents: list });
@@ -265,8 +276,10 @@ exports.getAvailableAgents = async (req, res) => {
     try {
         const builderId = req.user.id;
         const [rows] = await pool.query(
-            `SELECT u.id, u.name, u.email, u.phone, u.profile_image
+            `SELECT u.id, u.name, u.email, u.phone, u.profile_image,
+                    a.professional_title, a.agency_name, a.experience_years, a.city
              FROM users u
+             LEFT JOIN agents a ON a.user_id = u.id
              LEFT JOIN builder_agents ba 
                ON ba.agent_id = u.id AND ba.builder_id = ?
              LEFT JOIN builder_agent_requests bar
@@ -283,11 +296,12 @@ exports.getAvailableAgents = async (req, res) => {
             name: r.name,
             email: r.email || '',
             phone: r.phone || '',
-            exp: 0,
+            exp: Number(r.experience_years || 0),
             rating: 0,
             deals: 0,
-            city: '—',
-            spec: 'Agent',
+            city: r.city || '—',
+            spec: r.professional_title || 'Agent',
+            agencyName: r.agency_name || null,
             avatar: r.profile_image || null,
         }));
         res.json({ success: true, agents: list });
@@ -306,7 +320,7 @@ exports.hireAgent = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Invalid agent ID' });
         }
         const [userRows] = await pool.query(
-            'SELECT id, role, name FROM users WHERE id = ? AND role = ?',
+            'SELECT id, role, name FROM users WHERE id = ? AND role = ? AND (is_blocked = FALSE OR is_blocked IS NULL)',
             [agentId, 'agent']
         );
         if (!userRows || userRows.length === 0) {
@@ -321,17 +335,28 @@ exports.hireAgent = async (req, res) => {
             return res.json({ success: true, alreadyHired: true, message: 'Agent is already on your team' });
         }
 
-        // Check if there is an active pending request
+        // Check if there is an active pending request in either direction
         const [existingReq] = await pool.query(
-            'SELECT id, status FROM builder_agent_requests WHERE builder_id = ? AND agent_id = ? ORDER BY created_at DESC LIMIT 1',
+            `SELECT id, status, initiated_by FROM builder_agent_requests
+             WHERE builder_id = ? AND agent_id = ? AND status = 'pending'
+             ORDER BY id DESC LIMIT 1`,
             [builderId, agentId]
         );
-        if (existingReq && existingReq.length > 0 && existingReq[0].status === 'pending') {
-            return res.json({ success: true, pending: true, message: 'Hire request is already pending with this agent' });
+        if (existingReq && existingReq.length > 0) {
+            const incoming = existingReq[0].initiated_by === 'agent';
+            return res.json({
+                success: true,
+                pending: true,
+                requestId: existingReq[0].id,
+                initiatedBy: existingReq[0].initiated_by,
+                message: incoming
+                    ? 'This agent has already sent you a pending connection request'
+                    : 'Hire request is already pending with this agent'
+            });
         }
 
         const [reqResult] = await pool.query(
-            'INSERT INTO builder_agent_requests (builder_id, agent_id) VALUES (?, ?)',
+            "INSERT INTO builder_agent_requests (builder_id, agent_id, initiated_by) VALUES (?, ?, 'builder')",
             [builderId, agentId]
         );
 
@@ -459,9 +484,9 @@ exports.getHireRequestById = async (req, res) => {
         // Fetch request + agent info + professional details
         const [rows] = await pool.query(
             `SELECT 
-                bar.id, bar.status, bar.created_at, bar.decided_at,
+                bar.id, bar.status, bar.initiated_by, bar.created_at, bar.decided_at,
                 u.id as agent_id, u.name as agent_name, u.email as agent_email, u.phone as agent_phone, u.profile_image as agent_avatar,
-                a.professional_title, a.experience_years, a.city as agent_city, a.about_me
+                a.professional_title, a.agency_name, a.license_id, a.experience_years, a.city as agent_city, a.about_me
              FROM builder_agent_requests bar
              JOIN users u ON u.id = bar.agent_id
              LEFT JOIN agents a ON a.user_id = u.id
@@ -476,6 +501,219 @@ exports.getHireRequestById = async (req, res) => {
         res.json({ success: true, request: rows[0] });
     } catch (err) {
         console.error("getHireRequestById error:", err);
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// GET /api/builder/agents — directory of all registered agents with connection/request status
+exports.getAgentsDirectory = async (req, res) => {
+    try {
+        const builderId = req.user.id;
+        const [rows] = await pool.query(
+            `SELECT u.id, u.name, u.email, u.phone, u.profile_image,
+                    a.professional_title, a.agency_name, a.license_id,
+                    a.experience_years, a.city, a.about_me,
+                    ba.id AS connected_id, ba.hired_at AS connected_at,
+                    bar.id AS request_id, bar.status AS request_status,
+                    bar.initiated_by, bar.created_at AS request_created_at, bar.decided_at AS request_decided_at,
+                    (SELECT COUNT(DISTINCT p.id)
+                     FROM properties p
+                     LEFT JOIN property_requests pr ON p.id = pr.property_id
+                     WHERE (p.uploaded_by = u.id AND p.uploaded_by_role = 'agent')
+                        OR (pr.agent_id = u.id AND pr.status = 'approved')) AS total_listings
+             FROM users u
+             LEFT JOIN agents a ON a.user_id = u.id
+             LEFT JOIN builder_agents ba ON ba.agent_id = u.id AND ba.builder_id = ?
+             LEFT JOIN builder_agent_requests bar ON bar.id = (
+                 SELECT MAX(r.id)
+                 FROM builder_agent_requests r
+                 WHERE r.builder_id = ? AND r.agent_id = u.id
+             )
+             WHERE u.role = 'agent'
+               AND (u.is_blocked = FALSE OR u.is_blocked IS NULL)
+             ORDER BY u.name ASC`,
+            [builderId, builderId]
+        );
+
+        const agents = (rows || []).map((r) => {
+            const isConnected = Boolean(r.connected_id);
+            const requestStatus = isConnected ? 'accepted' : (r.request_status || 'none');
+            return {
+                id: r.id,
+                name: r.name,
+                email: r.email || '',
+                phone: r.phone || '',
+                profileImage: r.profile_image || null,
+                professionalTitle: r.professional_title || 'Real Estate Agent',
+                agencyName: r.agency_name || null,
+                licenseId: r.license_id || null,
+                experienceYears: r.experience_years ?? null,
+                city: r.city || '',
+                aboutMe: r.about_me || '',
+                totalListings: Number(r.total_listings || 0),
+                isConnected,
+                connectedAt: r.connected_at || null,
+                requestId: r.request_id || null,
+                requestStatus,
+                initiatedBy: r.initiated_by || null,
+                requestCreatedAt: r.request_created_at || null,
+                requestDecidedAt: r.request_decided_at || null,
+            };
+        });
+
+        res.json({ success: true, agents });
+    } catch (err) {
+        console.error('getAgentsDirectory error:', err);
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// GET /api/builder/agent-requests — incoming Agent -> Builder connection requests
+exports.getIncomingAgentRequests = async (req, res) => {
+    try {
+        const builderId = req.user.id;
+        const statusParam = req.query.status || 'pending';
+        const filterByStatus = statusParam !== 'all';
+
+        const [rows] = await pool.query(
+            `SELECT bar.id, bar.builder_id, bar.agent_id, bar.status, bar.initiated_by,
+                    bar.created_at, bar.decided_at,
+                    u.name AS agent_name, u.email AS agent_email, u.phone AS agent_phone, u.profile_image AS agent_avatar,
+                    a.professional_title, a.agency_name, a.license_id, a.experience_years, a.city AS agent_city, a.about_me
+             FROM builder_agent_requests bar
+             JOIN users u ON u.id = bar.agent_id
+             LEFT JOIN agents a ON a.user_id = u.id
+             WHERE bar.builder_id = ?
+               AND bar.initiated_by = 'agent'
+               ${filterByStatus ? 'AND bar.status = ?' : ''}
+             ORDER BY bar.created_at DESC`,
+            filterByStatus ? [builderId, statusParam] : [builderId]
+        );
+
+        res.json({ success: true, requests: rows || [] });
+    } catch (err) {
+        console.error('getIncomingAgentRequests error:', err);
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// POST /api/builder/agent-requests/:id/accept — builder accepts an Agent -> Builder request
+exports.acceptAgentRequest = async (req, res) => {
+    try {
+        const builderId = req.user.id;
+        const requestId = parseInt(req.params.id, 10);
+        if (!requestId) {
+            return res.status(400).json({ success: false, message: 'Invalid request ID' });
+        }
+
+        const [rows] = await pool.query(
+            'SELECT id, builder_id, agent_id, initiated_by, status FROM builder_agent_requests WHERE id = ?',
+            [requestId]
+        );
+        if (!rows || rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Connection request not found' });
+        }
+
+        const reqRow = rows[0];
+        if (reqRow.builder_id !== builderId || reqRow.initiated_by !== 'agent') {
+            return res.status(403).json({ success: false, message: 'You are not allowed to act on this request' });
+        }
+        if (reqRow.status !== 'pending') {
+            return res.status(400).json({ success: false, message: `Request is already ${reqRow.status}` });
+        }
+
+        await pool.query(
+            "UPDATE builder_agent_requests SET status = 'accepted', decided_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [requestId]
+        );
+
+        await pool.query(
+            'INSERT IGNORE INTO builder_agents (builder_id, agent_id) VALUES (?, ?)',
+            [builderId, reqRow.agent_id]
+        );
+
+        await pool.query(
+            `UPDATE notifications
+             SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
+             WHERE user_id = ? AND related_entity_type = 'builder_agent_request' AND related_entity_id = ? AND is_read = FALSE`,
+            [builderId, requestId]
+        );
+
+        const [builderRows] = await pool.query('SELECT name FROM users WHERE id = ?', [builderId]);
+        const builderName = builderRows?.[0]?.name || 'A builder';
+
+        await pool.query(
+            `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
+             VALUES (?, 'hire_response', ?, ?, 'builder_agent_request', ?)`,
+            [
+                reqRow.agent_id,
+                'Connection request accepted',
+                `${builderName} accepted your connection request.`,
+                requestId,
+            ]
+        );
+
+        res.json({ success: true, message: 'Connection request accepted' });
+    } catch (err) {
+        console.error('acceptAgentRequest error:', err);
+        res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// POST /api/builder/agent-requests/:id/reject — builder declines an Agent -> Builder request
+exports.rejectAgentRequest = async (req, res) => {
+    try {
+        const builderId = req.user.id;
+        const requestId = parseInt(req.params.id, 10);
+        if (!requestId) {
+            return res.status(400).json({ success: false, message: 'Invalid request ID' });
+        }
+
+        const [rows] = await pool.query(
+            'SELECT id, builder_id, agent_id, initiated_by, status FROM builder_agent_requests WHERE id = ?',
+            [requestId]
+        );
+        if (!rows || rows.length === 0) {
+            return res.status(404).json({ success: false, message: 'Connection request not found' });
+        }
+
+        const reqRow = rows[0];
+        if (reqRow.builder_id !== builderId || reqRow.initiated_by !== 'agent') {
+            return res.status(403).json({ success: false, message: 'You are not allowed to act on this request' });
+        }
+        if (reqRow.status !== 'pending') {
+            return res.status(400).json({ success: false, message: `Request is already ${reqRow.status}` });
+        }
+
+        await pool.query(
+            "UPDATE builder_agent_requests SET status = 'rejected', decided_at = CURRENT_TIMESTAMP WHERE id = ?",
+            [requestId]
+        );
+
+        await pool.query(
+            `UPDATE notifications
+             SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
+             WHERE user_id = ? AND related_entity_type = 'builder_agent_request' AND related_entity_id = ? AND is_read = FALSE`,
+            [builderId, requestId]
+        );
+
+        const [builderRows] = await pool.query('SELECT name FROM users WHERE id = ?', [builderId]);
+        const builderName = builderRows?.[0]?.name || 'A builder';
+
+        await pool.query(
+            `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
+             VALUES (?, 'hire_response', ?, ?, 'builder_agent_request', ?)`,
+            [
+                reqRow.agent_id,
+                'Connection request declined',
+                `${builderName} declined your connection request.`,
+                requestId,
+            ]
+        );
+
+        res.json({ success: true, message: 'Connection request rejected' });
+    } catch (err) {
+        console.error('rejectAgentRequest error:', err);
         res.status(500).json({ success: false, message: err.message });
     }
 };

@@ -13,10 +13,12 @@ exports.createInquiry = async (req, res) => {
 
         // Get property and check if it was uploaded by an agent on behalf of a builder
         const [propertyData] = await pool.query(
-            `SELECT p.id, p.title, p.uploaded_by as builder_owned_id, pr.agent_id 
+            `SELECT p.id, p.title, p.price, p.uploaded_by as builder_owned_id, pr.agent_id 
              FROM properties p 
              LEFT JOIN property_requests pr ON p.id = pr.property_id 
-             WHERE p.id = ?`,
+             WHERE p.id = ?
+             ORDER BY FIELD(pr.status, 'approved', 'pending', 'rejected'), pr.id DESC
+             LIMIT 1`,
             [property_id]
         );
 
@@ -86,24 +88,45 @@ exports.createInquiry = async (req, res) => {
             );
         }
 
-        // Notify the recipient (builder or agent) about the new user inquiry
+        // Notify the recipient (builder or agent) about the new user inquiry / offer
         try {
             if (recipientId && String(recipientId) !== String(userId)) {
-                const [buyerRows] = await pool.query(
-                    'SELECT name FROM users WHERE id = ?',
-                    [userId]
+                const [existingNotif] = await pool.query(
+                    `SELECT id FROM notifications
+                     WHERE user_id = ? AND related_entity_type = 'inquiry' AND related_entity_id = ?
+                     LIMIT 1`,
+                    [recipientId, inquiryId]
                 );
-                const buyerName = buyerRows?.[0]?.name || 'A buyer';
-                await pool.query(
-                    `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
-                     VALUES (?, 'user_inquiry', ?, ?, 'inquiry', ?)`,
-                    [
-                        recipientId,
-                        `New inquiry from ${buyerName}`,
-                        `${buyerName} inquired about "${propertyName}".`,
-                        inquiryId,
-                    ]
-                );
+
+                if (!existingNotif || existingNotif.length === 0) {
+                    const [buyerRows] = await pool.query(
+                        'SELECT name FROM users WHERE id = ?',
+                        [userId]
+                    );
+                    const buyerName = buyerRows?.[0]?.name || 'A buyer';
+                    const rawOfferAmount = req.body.offer_amount ?? prop.price;
+                    const numericOffer =
+                        rawOfferAmount !== null && rawOfferAmount !== undefined && rawOfferAmount !== ''
+                            ? Number(rawOfferAmount)
+                            : null;
+                    const formattedOffer =
+                        Number.isFinite(numericOffer) && numericOffer > 0
+                            ? `₹${numericOffer.toLocaleString('en-IN')}`
+                            : null;
+
+                    await pool.query(
+                        `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
+                         VALUES (?, 'user_inquiry', ?, ?, 'inquiry', ?)`,
+                        [
+                            recipientId,
+                            `New offer from ${buyerName}`,
+                            formattedOffer
+                                ? `${buyerName} submitted an offer of ${formattedOffer} on "${propertyName}".`
+                                : `${buyerName} submitted an offer on "${propertyName}".`,
+                            inquiryId,
+                        ]
+                    );
+                }
             }
         } catch (notifErr) {
             console.error('Create inquiry notification error (non-fatal):', notifErr.message);

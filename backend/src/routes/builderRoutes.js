@@ -29,6 +29,14 @@ router.get("/assign-agent/assignments", protect, allow("builder"), builder.getAs
 router.post("/assign-agent/properties/:propertyId/assign", protect, allow("builder"), builder.assignAgentToProperty)
 router.delete("/assign-agent/properties/:propertyId/assign", protect, allow("builder"), builder.unassignAgentFromProperty)
 
+// GET /api/builder/agents — directory of all registered agents + connection/request status
+router.get("/agents", protect, allow("builder"), builder.getAgentsDirectory)
+
+// Builder: incoming connection requests from agents (Agent -> Builder)
+router.get("/agent-requests", protect, allow("builder"), builder.getIncomingAgentRequests)
+router.post("/agent-requests/:id/accept", protect, allow("builder"), builder.acceptAgentRequest)
+router.post("/agent-requests/:id/reject", protect, allow("builder"), builder.rejectAgentRequest)
+
 // GET /api/builder/hire-requests/:id — get full details of a hire request for builder
 router.get(
     "/hire-requests/:id",
