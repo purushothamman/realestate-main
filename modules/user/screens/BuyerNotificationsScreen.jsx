@@ -780,15 +780,15 @@ function NotificationDetail({ notif, onBack, navigation }) {
         {notif.property && (
           <>
             <SLabel text="RELATED PROPERTY" mt={20} />
-            <View style={dv.propCard}>
+            <View style={detS.propCard}>
               {(notif.property.image || notif.property.propImage) ? (
-                <Image source={{ uri: notif.property.image || notif.property.propImage }} style={dv.propImg} resizeMode="cover" />
+                <Image source={{ uri: notif.property.image || notif.property.propImage }} style={detS.propImg} resizeMode="cover" />
               ) : (
-                <View style={[dv.propImg, { backgroundColor: T.n200, justifyContent: 'center', alignItems: 'center' }]}>
+                <View style={[detS.propImg, { backgroundColor: T.n200, justifyContent: 'center', alignItems: 'center' }]}>
                   <Home color={T.n400} size={40} strokeWidth={1.5} />
                 </View>
               )}
-              <View style={dv.propScrim} />
+              <View style={detS.propScrim} />
               {/* Type tag */}
               {notif.property.type && (
                 <View style={detS.propTypeTag}>
