@@ -321,11 +321,25 @@ CREATE TABLE `properties` (
   `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `area_sqft` int DEFAULT NULL,
+  `carpet_area_sqft` int DEFAULT NULL,
+  `built_up_area_sqft` int DEFAULT NULL,
+  `plot_area_sqft` int DEFAULT NULL,
   `bedrooms` int DEFAULT NULL,
   `bathrooms` int DEFAULT NULL,
+  `balconies` int DEFAULT NULL,
+  `furnishing_status` enum('unfurnished','semi_furnished','furnished','bare_shell','warm_shell') DEFAULT NULL,
+  `year_built` smallint DEFAULT NULL,
+  `floor_number` int DEFAULT NULL,
+  `total_floors` int DEFAULT NULL,
+  `parking_spaces` int DEFAULT NULL,
+  `facing` varchar(30) DEFAULT NULL,
+  `possession_status` enum('ready_to_move','under_construction') DEFAULT NULL,
+  `commercial_subtype` varchar(30) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `property_type_id` (`property_type_id`),
   KEY `uploaded_by` (`uploaded_by`),
+  KEY `idx_prop_search` (`status`,`city`,`listing_type`,`property_type_id`,`price`),
+  KEY `idx_prop_specs` (`property_type_id`,`bedrooms`,`furnishing_status`),
   CONSTRAINT `properties_ibfk_1` FOREIGN KEY (`property_type_id`) REFERENCES `property_types` (`id`),
   CONSTRAINT `properties_ibfk_2` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=47 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -367,6 +381,7 @@ CREATE TABLE `property_features` (
   `feature_name` varchar(100) NOT NULL,
   `feature_value` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_property_feature` (`property_id`,`feature_name`),
   KEY `fk_property_feature` (`property_id`),
   CONSTRAINT `fk_property_feature` FOREIGN KEY (`property_id`) REFERENCES `properties` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=87 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

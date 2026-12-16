@@ -39,6 +39,14 @@ import {
 const { width } = Dimensions.get('window');
 
 import { API_BASE_URL, uploadFile } from '../../../utils/api';
+import PropertySpecificationsSection from '../components/PropertySpecificationsSection';
+import {
+    INITIAL_SPEC_FIELDS,
+    DEFAULT_PROPERTY_TYPE_MAP,
+    clearIrrelevantFieldsForType,
+    validateAndBuildPropertyPayload,
+    sanitizeDecimalInput,
+} from '../utils/propertyFormUtils';
 
 
 const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
@@ -47,6 +55,7 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
         propertyType: '',
         status: 'sale',
         city: '',
+        state: '',
         address: '',
         price: '',
         area: '',
@@ -54,7 +63,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
         amenities: [],
         images: [],
         pincode: '',
+        ...INITIAL_SPEC_FIELDS,
     });
+    const [propertyTypeMap, setPropertyTypeMap] = useState(DEFAULT_PROPERTY_TYPE_MAP);
 
     const [uploadedImages, setUploadedImages] = useState([]);
 
@@ -127,6 +138,27 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                 }),
             ])
         ).start();
+    }, []);
+
+    // Fetch live property_types IDs from backend (falls back to DEFAULT_PROPERTY_TYPE_MAP)
+    useEffect(() => {
+        (async () => {
+            try {
+                const resp = await fetch(`${API_BASE_URL}/properties/types`);
+                const data = await resp.json();
+                if (resp.ok && data?.success && Array.isArray(data.propertyTypes)) {
+                    const map = { ...DEFAULT_PROPERTY_TYPE_MAP };
+                    data.propertyTypes.forEach((pt) => {
+                        if (pt?.name && pt?.id) {
+                            map[String(pt.name).trim().toLowerCase()] = Number(pt.id);
+                        }
+                    });
+                    setPropertyTypeMap(map);
+                }
+            } catch (e) {
+                // Keep default map fallback
+            }
+        })();
     }, []);
 
     const propertyTypes = [
@@ -273,6 +305,10 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
     };
 
     const handleInputChange = (field, value) => {
+        if (field === 'propertyType') {
+            setPropertyData((prev) => clearIrrelevantFieldsForType(prev, value));
+            return;
+        }
         setPropertyData((prev) => ({ ...prev, [field]: value }));
     };
 
@@ -318,18 +354,17 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
             // Use typed city text as fallback if user didn't pick from dropdown
             const effectiveCity = propertyData.city || cityQuery.trim();
 
-            // Validate required fields and report which one is missing
-            const missing = [];
-            if (!propertyData.title.trim()) missing.push('Property Title');
-            if (!propertyData.price.trim()) missing.push('Price');
-            if (!effectiveCity) missing.push('City / Area');
-            if (!propertyData.address.trim()) missing.push('Address');
+            const { payload, error, errorTitle } = validateAndBuildPropertyPayload({
+                propertyData,
+                effectiveCity,
+                uploadedImages,
+                propertyTypeMap,
+                defaultState: 'N/A',
+                defaultPincode: '90001',
+            });
 
-            if (missing.length > 0) {
-                Alert.alert(
-                    'Missing Fields',
-                    `Please fill in the following required fields:\n• ${missing.join('\n• ')}`
-                );
+            if (error) {
+                Alert.alert(errorTitle || 'Validation Error', error);
                 return;
             }
 
@@ -338,38 +373,6 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                 Alert.alert('Error', 'You must be logged in to add a property');
                 return;
             }
-
-            // Map property type to ID (assuming 1=Apartment, 2=Villa, 3=Plot, 4=Commercial)
-            // TODO: Fetch real IDs from backend
-            const propertyTypeMap = {
-                'apartment': 1,
-                'villa': 2,
-                'plot': 3,
-                'commercial': 4
-            };
-
-            const areaRaw = (propertyData.area || '0').replace(/,/g, '');
-
-            const payload = {
-                title: propertyData.title,
-                description: propertyData.description || "No description provided",
-                price: parseFloat((propertyData.price || '0').replace(/,/g, '')),
-                listing_type: propertyData.status, // 'sale' or 'rent'
-                property_type_id: propertyTypeMap[propertyData.propertyType] || 1,
-                address: propertyData.address,
-                city: effectiveCity,
-                state: propertyData.state || 'N/A',
-                pincode: propertyData.pincode || "90001",
-                area_sqft: parseFloat(areaRaw) || 0,
-                bedrooms: 3, // Default or add input
-                bathrooms: 2, // Default or add input
-                features: propertyData.amenities.map(a => ({ name: a, value: 'true' })),
-                images: uploadedImages.map((url, index) => ({
-                    image_url: url,
-                    is_primary: index === 0, // First image is primary
-                    sort_order: index
-                }))
-            };
 
             console.log('Sending payload:', payload);
 
@@ -847,20 +850,20 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                                         styles.priceInputWrapper,
                                     ]}
                                 >
-                                    <Text style={styles.priceSymbol}>$</Text>
+                                    <Text style={styles.priceSymbol}>₹</Text>
                                     <TextInput
                                         style={styles.priceInputField}
-                                        placeholder="2,450,000"
+                                        placeholder="2450000"
                                         placeholderTextColor="#9CA3AF"
                                         keyboardType="numeric"
                                         value={propertyData.price}
-                                        onChangeText={(value) => handleInputChange('price', value)}
+                                        onChangeText={(value) => handleInputChange('price', sanitizeDecimalInput(value))}
                                     />
                                 </View>
                             </View>
 
                             <View style={styles.halfInput}>
-                                <Text style={styles.label}>Area (sq ft) *</Text>
+                                <Text style={styles.label}>Area (sq ft)</Text>
                                 <View
                                     style={[
                                         styles.inputWrapper,
@@ -868,16 +871,22 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                                 >
                                     <TextInput
                                         style={styles.input}
-                                        placeholder="4,200"
+                                        placeholder="e.g., 1800"
                                         placeholderTextColor="#9CA3AF"
                                         keyboardType="numeric"
                                         value={propertyData.area}
-                                        onChangeText={(value) => handleInputChange('area', value)}
+                                        onChangeText={(value) => handleInputChange('area', sanitizeDecimalInput(value))}
                                     />
                                 </View>
                             </View>
                         </View>
                     </Animated.View>
+
+                    {/* Common & Property-Type-Specific Specifications */}
+                    <PropertySpecificationsSection
+                        propertyData={propertyData}
+                        onFieldChange={handleInputChange}
+                    />
 
                     {/* Property Images */}
                     <Animated.View
