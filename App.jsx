@@ -31,6 +31,7 @@ import BuildersDirectoryScreen from './modules/agent/BuildersDirectoryScreen';
 import AgentsDirectoryScreen from './modules/builder/screens/AgentsDirectoryScreen';
 import MyListingsScreen from './modules/property/screens/MyListingsScreen';
 import PropertyEditScreen from './modules/property/screens/PropertyEditScreen';
+import OwnerProfileScreen from './modules/property/screens/OwnerProfileScreen';
 
 import UserNavigator from './navigation/UserNavigator';
 import FavoritesScreen from './modules/user/screens/FavoritesScreen';
@@ -71,6 +72,7 @@ export default function App() {
 
   const [scheduleViewingData, setScheduleViewingData] = useState(null);
   const [virtualTourData, setVirtualTourData] = useState(null);
+  const [ownerProfileData, setOwnerProfileData] = useState(null);
 
   // 🔹 Navigation handler (Stack based)
   const navigateTo = useCallback((screen, params = {}) => {
@@ -82,7 +84,15 @@ export default function App() {
       return;
     }
 
-    if (normalizedScreen !== 'propertyDetail') {
+    const preserveSelectedPropertyScreens = [
+      'propertyDetail',
+      'ownerProfile',
+      'PropertyEditScreen',
+      'ReportPropertyScreen',
+      'ScheduleViewingScreen',
+      'VirtualTourScreen',
+    ];
+    if (!preserveSelectedPropertyScreens.includes(normalizedScreen)) {
       setSelectedProperty(null);
     }
 
@@ -133,7 +143,15 @@ export default function App() {
     if (normalizedScreen === 'PropertyEditScreen') {
       setEditPropertyData({
         property: params.property,
-        userRole: params.userRole
+        userRole: params.userRole,
+        onSaved: params.onSaved,
+      });
+    }
+
+    if (normalizedScreen === 'ownerProfile') {
+      setOwnerProfileData({
+        ownerId: params.ownerId || params.owner?.id || null,
+        owner: params.owner || null,
       });
     }
 
@@ -208,6 +226,7 @@ export default function App() {
       setChatData(null);
       setScheduleViewingData(null);
       setVirtualTourData(null);
+      setOwnerProfileData(null);
     } catch (e) {
       console.error('Error during logout:', e);
     }
@@ -592,6 +611,7 @@ export default function App() {
       case 'propertyDetail':
         return (
           <PropertyDetailScreen
+            key={selectedProperty?.id || selectedProperty?.property_id || 'detail'}
             navigation={navigation}
             onBack={goBack}
             user={userData}
@@ -600,6 +620,21 @@ export default function App() {
                 property: selectedProperty,
               }
             }}
+          />
+        );
+
+      case 'ownerProfile':
+        return (
+          <OwnerProfileScreen
+            navigation={navigation}
+            onBack={goBack}
+            route={{
+              params: {
+                ownerId: ownerProfileData?.ownerId,
+                owner: ownerProfileData?.owner,
+              },
+            }}
+            onPropertyClick={(property) => navigateTo('propertyDetail', { property })}
           />
         );
 
@@ -776,7 +811,13 @@ export default function App() {
             onBack={goBack}
             property={editPropertyData?.property}
             userRole={editPropertyData?.userRole}
-            onSaved={() => {
+            onSaved={(updatedProperty) => {
+              if (updatedProperty) {
+                setSelectedProperty(prev => (prev ? { ...prev, ...updatedProperty } : updatedProperty));
+              }
+              if (typeof editPropertyData?.onSaved === 'function') {
+                editPropertyData.onSaved(updatedProperty);
+              }
               setEditPropertyData(prev => ({ ...prev, savedAt: Date.now() }));
             }}
           />
@@ -920,6 +961,7 @@ export default function App() {
     'buildersDirectory',
     'agentsDirectory',
     'PropertyEditScreen',
+    'ownerProfile',
   ];
   const isGreenHeader = greenHeaderScreens.includes(currentScreen);
 

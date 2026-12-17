@@ -837,7 +837,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                             <View style={[styles.sectionIconBox, { backgroundColor: '#FEF3C7' }]}>
                                 <DollarSign color="#F59E0B" size={20} />
                             </View>
-                            <Text style={styles.sectionTitle}>Pricing & Size</Text>
+                            <Text style={styles.sectionTitle}>
+                                {propertyData.propertyType === 'plot' ? 'Pricing' : 'Pricing & Size'}
+                            </Text>
                         </View>
 
                         <View style={styles.rowInputs}>
@@ -862,23 +864,25 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                                 </View>
                             </View>
 
-                            <View style={styles.halfInput}>
-                                <Text style={styles.label}>Area (sq ft)</Text>
-                                <View
-                                    style={[
-                                        styles.inputWrapper,
-                                    ]}
-                                >
-                                    <TextInput
-                                        style={styles.input}
-                                        placeholder="e.g., 1800"
-                                        placeholderTextColor="#9CA3AF"
-                                        keyboardType="numeric"
-                                        value={propertyData.area}
-                                        onChangeText={(value) => handleInputChange('area', sanitizeDecimalInput(value))}
-                                    />
+                            {propertyData.propertyType !== 'plot' && (
+                                <View style={styles.halfInput}>
+                                    <Text style={styles.label}>Area (sq ft)</Text>
+                                    <View
+                                        style={[
+                                            styles.inputWrapper,
+                                        ]}
+                                    >
+                                        <TextInput
+                                            style={styles.input}
+                                            placeholder="e.g., 1800"
+                                            placeholderTextColor="#9CA3AF"
+                                            keyboardType="numeric"
+                                            value={propertyData.area}
+                                            onChangeText={(value) => handleInputChange('area', sanitizeDecimalInput(value))}
+                                        />
+                                    </View>
                                 </View>
-                            </View>
+                            )}
                         </View>
                     </Animated.View>
 

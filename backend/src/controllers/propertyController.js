@@ -196,7 +196,7 @@ function parseOptionalString(raw, fieldName, maxLen = 30) {
 }
 
 function parseAndValidatePropertySpecs(body = {}) {
-    const maxYear = new Date().getFullYear() + 15;
+    const maxYear = new Date().getFullYear();
     const checks = {
         area_sqft: parseOptionalNumber(body.area_sqft, 'area_sqft', { integer: false, min: 0, zeroAsNull: true }),
         carpet_area_sqft: parseOptionalNumber(body.carpet_area_sqft, 'carpet_area_sqft', { integer: false, min: 0, zeroAsNull: true }),
@@ -261,6 +261,29 @@ function dedupeFeatures(features = []) {
         });
     }
     return Array.from(map.values());
+}
+
+function buildOwnerPayload(row) {
+    const ownerId = row.lister_id ?? row.uploaded_by ?? null;
+    const ownerRole = row.lister_role || (row.request_agent_id ? 'agent' : row.uploaded_by_role) || null;
+    return {
+        id: ownerId,
+        name: row.lister_name || null,
+        email: row.lister_email || null,
+        phone: row.lister_phone || null,
+        image: row.lister_image || null,
+        profileImage: row.lister_image || null,
+        profile_image: row.lister_image || null,
+        role: ownerRole,
+        type: ownerRole,
+        companyName: row.builder_company_name || null,
+        agencyName: row.agent_agency_name || null,
+        professionalTitle: row.agent_professional_title || null,
+        city: row.lister_city || null,
+        experienceYears: row.lister_experience_years ?? null,
+        verificationStatus: row.builder_verification_status || null,
+        isVerified: Boolean(row.lister_is_verified || row.builder_verification_status === 'verified'),
+    };
 }
 
 function formatPropertyTypeAndSpecs(row) {
@@ -882,9 +905,20 @@ exports.getAllProperties = async (req, res) => {
                 p.*,
                 pt.name as property_type_name,
                 pt.category as property_category,
-                u.name as owner_name,
-                u.email as owner_email,
-                u.phone as owner_phone,
+                pr.agent_id as request_agent_id,
+                u.id as lister_id,
+                u.name as lister_name,
+                u.email as lister_email,
+                u.phone as lister_phone,
+                u.profile_image as lister_image,
+                u.role as lister_role,
+                u.is_verified as lister_is_verified,
+                lb.company_name as builder_company_name,
+                lb.verification_status as builder_verification_status,
+                la.agency_name as agent_agency_name,
+                la.professional_title as agent_professional_title,
+                COALESCE(la.city, lb.city) as lister_city,
+                COALESCE(la.experience_years, lb.experience_years) as lister_experience_years,
                 (SELECT COUNT(*) FROM favorites f WHERE f.property_id = p.id) as favorite_count,
                 (SELECT COUNT(*) FROM property_views v WHERE v.property_id = p.id) as view_count,
                 EXISTS(
@@ -911,7 +945,10 @@ exports.getAllProperties = async (req, res) => {
                 ) as features_json
             FROM properties p
             LEFT JOIN property_types pt ON p.property_type_id = pt.id
-            LEFT JOIN users u ON p.uploaded_by = u.id
+            LEFT JOIN property_requests pr ON pr.property_id = p.id
+            LEFT JOIN users u ON u.id = COALESCE(pr.agent_id, p.uploaded_by)
+            LEFT JOIN builders lb ON lb.user_id = u.id
+            LEFT JOIN agents la ON la.user_id = u.id
             WHERE p.status IN ('active', 'sold', 'rented')
         `;
 
@@ -1065,12 +1102,9 @@ exports.getAllProperties = async (req, res) => {
                 images: imagesArray,
                 // Features / amenities for detail screen
                 features: featuresArray,
-                owner: {
-                    id: prop.uploaded_by,
-                    name: prop.owner_name,
-                    email: prop.owner_email,
-                    phone: prop.owner_phone
-                },
+                uploaded_by: prop.uploaded_by,
+                uploaded_by_role: prop.uploaded_by_role,
+                owner: buildOwnerPayload(prop),
             };
         });
 
@@ -1101,11 +1135,20 @@ exports.getPropertyById = async (req, res) => {
         p.*,
         pt.name as property_type_name,
         pt.category as property_category,
-        u.name as owner_name,
-        u.email as owner_email,
-        u.phone as owner_phone,
-        u.profile_image as owner_image,
-        u.role as owner_type,
+        pr.agent_id as request_agent_id,
+        u.id as lister_id,
+        u.name as lister_name,
+        u.email as lister_email,
+        u.phone as lister_phone,
+        u.profile_image as lister_image,
+        u.role as lister_role,
+        u.is_verified as lister_is_verified,
+        lb.company_name as builder_company_name,
+        lb.verification_status as builder_verification_status,
+        la.agency_name as agent_agency_name,
+        la.professional_title as agent_professional_title,
+        COALESCE(la.city, lb.city) as lister_city,
+        COALESCE(la.experience_years, lb.experience_years) as lister_experience_years,
 
         EXISTS(
             SELECT 1 FROM favorites 
@@ -1129,7 +1172,10 @@ exports.getPropertyById = async (req, res) => {
 
     FROM properties p
     LEFT JOIN property_types pt ON p.property_type_id = pt.id
-    LEFT JOIN users u ON p.uploaded_by = u.id
+    LEFT JOIN property_requests pr ON pr.property_id = p.id
+    LEFT JOIN users u ON u.id = COALESCE(pr.agent_id, p.uploaded_by)
+    LEFT JOIN builders lb ON lb.user_id = u.id
+    LEFT JOIN agents la ON la.user_id = u.id
     WHERE p.id = ?`,
             [req.user?.id || 0, id]
         );
@@ -1205,14 +1251,9 @@ exports.getPropertyById = async (req, res) => {
                 image: parsedImages[0] || null,
                 features: parsedFeatures,
                 can_edit: can_edit,
-                owner: {
-                    id: property.uploaded_by,
-                    name: property.owner_name,
-                    email: property.owner_email,
-                    phone: property.owner_phone,
-                    image: property.owner_image,
-                    type: property.owner_type
-                },
+                uploaded_by: property.uploaded_by,
+                uploaded_by_role: property.uploaded_by_role,
+                owner: buildOwnerPayload(property),
             },
         });
 
@@ -1957,11 +1998,20 @@ exports.updateProperty = async (req, res) => {
         p.*,
         pt.name as property_type_name,
         pt.category as property_category,
-        u.name as owner_name,
-        u.email as owner_email,
-        u.phone as owner_phone,
-        u.profile_image as owner_image,
-        u.role as owner_type,
+        pr.agent_id as request_agent_id,
+        u.id as lister_id,
+        u.name as lister_name,
+        u.email as lister_email,
+        u.phone as lister_phone,
+        u.profile_image as lister_image,
+        u.role as lister_role,
+        u.is_verified as lister_is_verified,
+        lb.company_name as builder_company_name,
+        lb.verification_status as builder_verification_status,
+        la.agency_name as agent_agency_name,
+        la.professional_title as agent_professional_title,
+        COALESCE(la.city, lb.city) as lister_city,
+        COALESCE(la.experience_years, lb.experience_years) as lister_experience_years,
         EXISTS(
             SELECT 1 FROM favorites 
             WHERE property_id = p.id AND user_id = ?
@@ -1970,7 +2020,10 @@ exports.updateProperty = async (req, res) => {
         (SELECT JSON_ARRAYAGG(JSON_OBJECT('name', feature_name, 'value', feature_value)) FROM property_features WHERE property_id = p.id) as features
     FROM properties p
     LEFT JOIN property_types pt ON p.property_type_id = pt.id
-    LEFT JOIN users u ON p.uploaded_by = u.id
+    LEFT JOIN property_requests pr ON pr.property_id = p.id
+    LEFT JOIN users u ON u.id = COALESCE(pr.agent_id, p.uploaded_by)
+    LEFT JOIN builders lb ON lb.user_id = u.id
+    LEFT JOIN agents la ON la.user_id = u.id
     WHERE p.id = ?`,
             [userId || 0, propertyId]
         );
@@ -1989,14 +2042,7 @@ exports.updateProperty = async (req, res) => {
                 images: parsedImages,
                 features: parsedFeatures,
                 isFavorited: Boolean(property.is_favorited),
-                owner: {
-                    id: property.uploaded_by,
-                    name: property.owner_name,
-                    email: property.owner_email,
-                    phone: property.owner_phone,
-                    image: property.owner_image,
-                    type: property.owner_type
-                }
+                owner: buildOwnerPayload(property),
             }
         });
 
@@ -2107,5 +2153,190 @@ exports.getFavorites = async (req, res) => {
     } catch (err) {
         console.error("getFavorites error:", err);
         res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// GET /api/properties/owner/:userId — Read-only public profile for a listing owner (Agent or Builder)
+// Returns ONLY safe public fields (never passwords, GST/PAN numbers, verification documents, or private flags)
+exports.getOwnerPublicProfile = async (req, res) => {
+    try {
+        const ownerUserId = Number(req.params.userId);
+        if (!Number.isInteger(ownerUserId) || ownerUserId <= 0) {
+            return res.status(400).json({ success: false, message: "Invalid owner ID" });
+        }
+
+        const [userRows] = await pool.query(
+            `SELECT
+                u.id,
+                u.name,
+                u.email,
+                u.phone,
+                u.role,
+                u.profile_image,
+                u.is_verified,
+                u.created_at,
+                b.company_name,
+                b.website,
+                b.description AS builder_description,
+                b.experience_years AS builder_experience_years,
+                b.city AS builder_city,
+                b.state AS builder_state,
+                b.verification_status,
+                b.total_projects,
+                a.professional_title,
+                a.about_me,
+                a.agency_name,
+                a.experience_years AS agent_experience_years,
+                a.city AS agent_city
+            FROM users u
+            LEFT JOIN builders b ON b.user_id = u.id
+            LEFT JOIN agents a ON a.user_id = u.id
+            WHERE u.id = ? AND u.role IN ('builder', 'agent') AND COALESCE(u.is_blocked, 0) = 0
+            LIMIT 1`,
+            [ownerUserId]
+        );
+
+        if (!userRows || userRows.length === 0) {
+            return res.status(404).json({ success: false, message: "Listing owner profile not found" });
+        }
+
+        const row = userRows[0];
+        const isBuilder = row.role === 'builder';
+
+        const ownerProfile = {
+            id: row.id,
+            name: row.name,
+            role: row.role,
+            type: row.role,
+            email: row.email || null,
+            phone: row.phone || null,
+            image: row.profile_image || null,
+            profileImage: row.profile_image || null,
+            isVerified: Boolean(row.is_verified || row.verification_status === 'verified'),
+            verificationStatus: isBuilder ? (row.verification_status || null) : null,
+            companyName: isBuilder ? (row.company_name || null) : null,
+            website: isBuilder ? (row.website || null) : null,
+            totalProjects: isBuilder ? (row.total_projects ?? null) : null,
+            agencyName: !isBuilder ? (row.agency_name || null) : null,
+            professionalTitle: !isBuilder ? (row.professional_title || null) : null,
+            about: isBuilder ? (row.builder_description || null) : (row.about_me || null),
+            experienceYears: isBuilder
+                ? (row.builder_experience_years ?? null)
+                : (row.agent_experience_years ?? null),
+            city: isBuilder ? (row.builder_city || null) : (row.agent_city || null),
+            state: isBuilder ? (row.builder_state || null) : null,
+            memberSince: row.created_at || null,
+        };
+
+        const viewerId = req.user?.id || 0;
+        let listingsQuery;
+        let listingsParams;
+
+        if (row.role === 'agent') {
+            listingsQuery = `
+                SELECT
+                    p.*,
+                    pt.name AS property_type_name,
+                    pt.category AS property_category,
+                    EXISTS(
+                        SELECT 1 FROM favorites f2
+                        WHERE f2.property_id = p.id AND f2.user_id = ?
+                    ) AS is_favorited,
+                    (
+                        SELECT pi.image_url
+                        FROM property_images pi
+                        WHERE pi.property_id = p.id
+                        ORDER BY pi.is_primary DESC, pi.sort_order ASC
+                        LIMIT 1
+                    ) AS primary_image_url
+                FROM properties p
+                LEFT JOIN property_types pt ON p.property_type_id = pt.id
+                LEFT JOIN property_requests pr ON pr.property_id = p.id
+                WHERE p.status IN ('active', 'sold', 'rented')
+                  AND (
+                      (p.uploaded_by = ? AND p.uploaded_by_role = 'agent')
+                      OR (pr.agent_id = ? AND pr.status = 'approved')
+                  )
+                ORDER BY p.created_at DESC
+                LIMIT 30
+            `;
+            listingsParams = [viewerId, ownerUserId, ownerUserId];
+        } else {
+            listingsQuery = `
+                SELECT
+                    p.*,
+                    pt.name AS property_type_name,
+                    pt.category AS property_category,
+                    EXISTS(
+                        SELECT 1 FROM favorites f2
+                        WHERE f2.property_id = p.id AND f2.user_id = ?
+                    ) AS is_favorited,
+                    (
+                        SELECT pi.image_url
+                        FROM property_images pi
+                        WHERE pi.property_id = p.id
+                        ORDER BY pi.is_primary DESC, pi.sort_order ASC
+                        LIMIT 1
+                    ) AS primary_image_url
+                FROM properties p
+                LEFT JOIN property_types pt ON p.property_type_id = pt.id
+                WHERE p.status IN ('active', 'sold', 'rented')
+                  AND p.uploaded_by = ?
+                ORDER BY p.created_at DESC
+                LIMIT 30
+            `;
+            listingsParams = [viewerId, ownerUserId];
+        }
+
+        const [listingRows] = await pool.query(listingsQuery, listingsParams);
+        const properties = listingRows.map(prop => ({
+            id: prop.id,
+            title: prop.title,
+            price: prop.price,
+            purpose: prop.listing_type,
+            listing_type: prop.listing_type,
+            listingType: prop.listing_type,
+            address: prop.address,
+            city: prop.city,
+            state: prop.state,
+            pincode: prop.pincode,
+            ...formatPropertyTypeAndSpecs(prop),
+            area: prop.area_sqft != null ? `${prop.area_sqft} sq ft` : null,
+            description: prop.description,
+            status: prop.status,
+            isVerified: Boolean(prop.is_verified),
+            isFavorited: Boolean(prop.is_favorited),
+            image: prop.primary_image_url || null,
+            imageUrl: prop.primary_image_url || null,
+            uploaded_by: prop.uploaded_by,
+            uploaded_by_role: prop.uploaded_by_role,
+            owner: {
+                id: ownerProfile.id,
+                name: ownerProfile.name,
+                email: ownerProfile.email,
+                phone: ownerProfile.phone,
+                image: ownerProfile.image,
+                profileImage: ownerProfile.profileImage,
+                role: ownerProfile.role,
+                type: ownerProfile.type,
+                companyName: ownerProfile.companyName,
+                agencyName: ownerProfile.agencyName,
+                professionalTitle: ownerProfile.professionalTitle,
+            },
+        }));
+
+        return res.json({
+            success: true,
+            owner: ownerProfile,
+            properties,
+            totalProperties: properties.length,
+        });
+    } catch (err) {
+        console.error("getOwnerPublicProfile error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Failed to fetch owner profile",
+            error: err.message,
+        });
     }
 };

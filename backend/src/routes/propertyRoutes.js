@@ -41,6 +41,9 @@ router.get("/my-properties", protect,
 
 router.get("/favorites", protect, property.getFavorites);
 
+// Public read-only profile for a listing owner (Agent or Builder)
+router.get("/owner/:userId", optionalAuth, property.getOwnerPublicProfile);
+
 router.get("/", optionalAuth, property.getAllProperties)
 
 router.get("/:id", protect, allow("buyer", "builder", "agent", "admin"), property.getPropertyById)

@@ -34,6 +34,7 @@ import {
 } from 'lucide-react-native';
 
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, uploadFile } from '../../../utils/api';
+import { sanitizeIntInput, sanitizeDecimalInput } from '../utils/propertyFormUtils';
 
 /* ── Design tokens ── */
 const G = '#1B5E3B';
@@ -102,20 +103,65 @@ export default function PropertyEditScreen({ navigation, route, property, onSave
     return '';
   };
 
-  const toIds = (raw = []) => {
-    if (!raw.length) return [];
-    // If already IDs, keep; otherwise try to map labels → IDs
-    const idSet = new Set(AMENITIES_LIST.map(a => a.id));
-    if (idSet.has(raw[0])) return raw;
-    return raw.map(label => {
-      const found = AMENITIES_LIST.find(a => a.label.toLowerCase() === label.toLowerCase());
-      return found ? found.id : null;
-    }).filter(Boolean);
+  const AMENITY_ID_SET = new Set(AMENITIES_LIST.map(a => a.id));
+
+  const extractInitialAmenities = (p) => {
+    const found = new Set();
+    if (Array.isArray(p.amenities) && p.amenities.length > 0) {
+      p.amenities.forEach(item => {
+        const key = String(item || '').trim().toLowerCase();
+        if (AMENITY_ID_SET.has(key)) {
+          found.add(key);
+        } else {
+          const match = AMENITIES_LIST.find(a => a.label.toLowerCase() === key);
+          if (match) found.add(match.id);
+        }
+      });
+    }
+    if (Array.isArray(p.features) && p.features.length > 0) {
+      p.features.forEach(f => {
+        if (!f || !f.name) return;
+        const key = String(f.name).trim().toLowerCase();
+        const val = String(f.value ?? 'true').trim().toLowerCase();
+        if (val === 'false' || val === '0' || val === 'no') return;
+        if (AMENITY_ID_SET.has(key)) found.add(key);
+      });
+    }
+    return Array.from(found);
   };
-  // Derive initial amenity IDs from whatever format was stored
+
+  // Preserve non-amenity features (e.g. boundary_wall, corner_plot, lift, private_garden, plot_length_ft)
+  const preservedOtherFeatures = Array.isArray(prop.features)
+    ? prop.features.filter(f => f && f.name && !AMENITY_ID_SET.has(String(f.name).trim().toLowerCase()))
+    : [];
+
+  const parseNumericString = (val) => {
+    if (val === null || val === undefined || val === '') return '';
+    const cleaned = String(val).replace(/[^0-9.]/g, '');
+    return cleaned;
+  };
+
+  const initialType = resolveType(prop);
+  const initialPlotArea =
+    prop.plot_area_sqft != null
+      ? String(prop.plot_area_sqft)
+      : prop.plotAreaSqft != null
+        ? String(prop.plotAreaSqft)
+        : initialType === 'plot' && (prop.area_sqft != null || prop.areaSqft != null)
+          ? String(prop.area_sqft ?? prop.areaSqft)
+          : '';
+  const initialYearBuilt =
+    prop.year_built != null
+      ? String(prop.year_built)
+      : prop.builtYear != null
+        ? String(prop.builtYear)
+        : prop.built_year != null
+          ? String(prop.built_year)
+          : '';
+
   const [form, setForm] = useState({
     title: prop.title || prop.name || '',
-    propertyType: resolveType(prop),
+    propertyType: initialType,
     status: (prop.listing_type || prop.listingType) === 'rent' ? 'rent'
       : (prop.listing_type || prop.listingType) === 'sale' ? 'sale'
         : prop.status === 'rent' ? 'rent' : 'sale',
@@ -123,14 +169,16 @@ export default function PropertyEditScreen({ navigation, route, property, onSave
     city: prop.city || '',
     state: prop.state || '',
     pincode: prop.pincode ? String(prop.pincode) : '',
-    price: prop.price ? String(prop.price) : '',
-    area: prop.area_sqft || prop.areaSqft
-      ? String(prop.area_sqft || prop.areaSqft)
-      : prop.area ? String(prop.area) : '',
+    price: prop.price != null ? String(prop.price) : '',
+    area: prop.area_sqft != null || prop.areaSqft != null
+      ? String(prop.area_sqft ?? prop.areaSqft)
+      : prop.area ? parseNumericString(prop.area) : '',
+    plotArea: initialPlotArea,
+    yearBuilt: initialYearBuilt,
     description: prop.description || '',
-    bedrooms: prop.bedrooms ? String(prop.bedrooms) : '',
-    bathrooms: prop.bathrooms ? String(prop.bathrooms) : '',
-    amenities: toIds(prop.amenities || []),
+    bedrooms: prop.bedrooms != null ? String(prop.bedrooms) : '',
+    bathrooms: prop.bathrooms != null ? String(prop.bathrooms) : '',
+    amenities: extractInitialAmenities(prop),
   });
 
   // Normalize images: could be strings, or objects with url/image_url field
@@ -161,6 +209,25 @@ export default function PropertyEditScreen({ navigation, route, property, onSave
   }, []);
 
   const upd = (key) => (val) => {
+    if (key === 'propertyType') {
+      setForm(p => {
+        const next = { ...p, propertyType: val };
+        if (val === 'plot') {
+          next.bedrooms = '';
+          next.bathrooms = '';
+          next.yearBuilt = '';
+          if (!next.plotArea && p.area) {
+            next.plotArea = p.area;
+          }
+          next.area = '';
+        } else if (val === 'commercial') {
+          next.bedrooms = '';
+        }
+        return next;
+      });
+      setTouched(true);
+      return;
+    }
     setForm(p => ({ ...p, [key]: val }));
     setTouched(true);
   };
@@ -258,12 +325,80 @@ export default function PropertyEditScreen({ navigation, route, property, onSave
     const titleStr = String(form.title || '').trim();
     const addrStr = String(form.address || '').trim();
     const cityStr = String(form.city || '').trim();
+    const isPlot = form.propertyType === 'plot';
+    const isCommercial = form.propertyType === 'commercial';
+    const currentYear = new Date().getFullYear();
 
     if (!titleStr) { Alert.alert('Required', 'Property title is required.'); return; }
     if (!form.propertyType) { Alert.alert('Required', 'Select a property type.'); return; }
     if (!addrStr) { Alert.alert('Required', 'Address is required.'); return; }
     if (!cityStr) { Alert.alert('Required', 'City is required.'); return; }
     if (!priceStr) { Alert.alert('Required', 'Price is required.'); return; }
+
+    const parsedPrice = parseFloat(priceStr.replace(/,/g, ''));
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      Alert.alert('Invalid Input', 'Please enter a valid positive price.');
+      return;
+    }
+
+    let parsedYearBuilt = null;
+    if (!isPlot && String(form.yearBuilt || '').trim() !== '') {
+      const yStr = String(form.yearBuilt).trim();
+      if (!/^\d{4}$/.test(yStr)) {
+        Alert.alert('Invalid Year Built', 'Year Built must be a valid 4-digit year.');
+        return;
+      }
+      const y = parseInt(yStr, 10);
+      if (y < 1800 || y > currentYear) {
+        Alert.alert('Invalid Year Built', `Year Built must be between 1800 and ${currentYear} (cannot be in the future).`);
+        return;
+      }
+      parsedYearBuilt = y;
+    }
+
+    const parseOptPositiveFloat = (raw) => {
+      const sVal = String(raw || '').replace(/,/g, '').trim();
+      if (!sVal) return null;
+      const n = parseFloat(sVal);
+      return Number.isFinite(n) && n > 0 ? Math.round(n) : NaN;
+    };
+
+    const parseOptNonNegInt = (raw) => {
+      const sVal = String(raw || '').trim();
+      if (!sVal) return null;
+      if (!/^\d+$/.test(sVal)) return NaN;
+      return parseInt(sVal, 10);
+    };
+
+    const parsedArea = !isPlot ? parseOptPositiveFloat(form.area) : undefined;
+    if (!isPlot && Number.isNaN(parsedArea)) {
+      Alert.alert('Invalid Input', 'Area (sq ft) must be a valid positive number.');
+      return;
+    }
+
+    const parsedPlotArea = (isPlot || form.propertyType === 'villa')
+      ? parseOptPositiveFloat(form.plotArea)
+      : undefined;
+    if ((isPlot || form.propertyType === 'villa') && Number.isNaN(parsedPlotArea)) {
+      Alert.alert('Invalid Input', 'Plot Area (sq ft) must be a valid positive number.');
+      return;
+    }
+    if (isPlot && parsedPlotArea === null) {
+      Alert.alert('Required', 'Plot Area (sq ft) is required for Plot listings.');
+      return;
+    }
+
+    const parsedBedrooms = (!isPlot && !isCommercial) ? parseOptNonNegInt(form.bedrooms) : null;
+    if (Number.isNaN(parsedBedrooms)) {
+      Alert.alert('Invalid Input', 'Bedrooms must be a non-negative whole number.');
+      return;
+    }
+
+    const parsedBathrooms = !isPlot ? parseOptNonNegInt(form.bathrooms) : null;
+    if (Number.isNaN(parsedBathrooms)) {
+      Alert.alert('Invalid Input', `${isCommercial ? 'Washrooms' : 'Bathrooms'} must be a non-negative whole number.`);
+      return;
+    }
 
     setSaving(true);
     try {
@@ -272,22 +407,36 @@ export default function PropertyEditScreen({ navigation, route, property, onSave
 
       const typeMap = { apartment: 1, villa: 2, plot: 3, commercial: 4 };
 
+      const combinedFeatures = [
+        ...preservedOtherFeatures.map(f => ({ name: f.name, value: f.value ?? 'true' })),
+        ...form.amenities.map(id => ({ name: id, value: 'true' })),
+      ];
+
       const payload = {
-        title: form.title,
+        title: titleStr,
         description: form.description || '',
-        price: parseFloat(String(form.price).replace(/,/g, '')) || 0,
+        price: parsedPrice,
         listing_type: form.status,
         property_type_id: typeMap[form.propertyType] || 1,
-        address: form.address,
-        city: form.city,
+        address: addrStr,
+        city: cityStr,
         state: form.state || '',
         pincode: form.pincode || '',
-        area_sqft: parseFloat(String(form.area).replace(/,/g, '')) || 0,
-        bedrooms: parseInt(form.bedrooms) || 0,
-        bathrooms: parseInt(form.bathrooms) || 0,
-        features: form.amenities.map(id => ({ name: id, value: 'true' })),
+        bedrooms: parsedBedrooms,
+        bathrooms: parsedBathrooms,
+        year_built: isPlot ? null : parsedYearBuilt,
+        features: combinedFeatures,
         images: images.map((url, i) => ({ image_url: url, is_primary: i === 0, sort_order: i })),
       };
+
+      if (isPlot) {
+        payload.plot_area_sqft = parsedPlotArea;
+      } else {
+        payload.area_sqft = parsedArea;
+        if (form.propertyType === 'villa' && parsedPlotArea !== undefined) {
+          payload.plot_area_sqft = parsedPlotArea;
+        }
+      }
 
 
 
@@ -546,51 +695,119 @@ export default function PropertyEditScreen({ navigation, route, property, onSave
               placeholder="e.g., 1,85,00,000"
               placeholderTextColor={N400}
               value={form.price}
-              onChangeText={upd('price')}
+              onChangeText={(v) => upd('price')(sanitizeDecimalInput(v))}
               keyboardType="numeric"
             />
           </FieldBox>
 
-          <Label>Area (sq ft)</Label>
-          <FieldBox>
-            <TextInput
-              style={s.input}
-              placeholder="e.g., 1200"
-              placeholderTextColor={N400}
-              value={form.area}
-              onChangeText={upd('area')}
-              keyboardType="numeric"
-            />
-          </FieldBox>
+          {form.propertyType === 'plot' ? (
+            <>
+              <Label required>Plot Area (sq ft)</Label>
+              <FieldBox>
+                <TextInput
+                  style={s.input}
+                  placeholder="e.g., 2400"
+                  placeholderTextColor={N400}
+                  value={form.plotArea}
+                  onChangeText={(v) => upd('plotArea')(sanitizeDecimalInput(v))}
+                  keyboardType="numeric"
+                />
+              </FieldBox>
+            </>
+          ) : (
+            <>
+              <View style={{ flexDirection: 'row', gap: 12 }}>
+                <View style={{ flex: 1 }}>
+                  <Label>Area (sq ft)</Label>
+                  <FieldBox>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 1200"
+                      placeholderTextColor={N400}
+                      value={form.area}
+                      onChangeText={(v) => upd('area')(sanitizeDecimalInput(v))}
+                      keyboardType="numeric"
+                    />
+                  </FieldBox>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Label>Year Built</Label>
+                  <FieldBox>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 2022"
+                      placeholderTextColor={N400}
+                      value={form.yearBuilt}
+                      onChangeText={(v) => upd('yearBuilt')(sanitizeIntInput(v))}
+                      keyboardType="number-pad"
+                      maxLength={4}
+                    />
+                  </FieldBox>
+                </View>
+              </View>
 
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <View style={{ flex: 1 }}>
-              <Label>Bedrooms</Label>
-              <FieldBox>
-                <TextInput
-                  style={s.input}
-                  placeholder="e.g., 3"
-                  placeholderTextColor={N400}
-                  value={form.bedrooms}
-                  onChangeText={upd('bedrooms')}
-                  keyboardType="number-pad"
-                />
-              </FieldBox>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Label>Bathrooms</Label>
-              <FieldBox>
-                <TextInput
-                  style={s.input}
-                  placeholder="e.g., 2"
-                  placeholderTextColor={N400}
-                  value={form.bathrooms}
-                  onChangeText={upd('bathrooms')}
-                  keyboardType="number-pad"
-                />
-              </FieldBox>
-            </View>
-          </View>
+              {form.propertyType === 'villa' && (
+                <>
+                  <Label>Plot Area (sq ft)</Label>
+                  <FieldBox>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 3500"
+                      placeholderTextColor={N400}
+                      value={form.plotArea}
+                      onChangeText={(v) => upd('plotArea')(sanitizeDecimalInput(v))}
+                      keyboardType="numeric"
+                    />
+                  </FieldBox>
+                </>
+              )}
+
+              {form.propertyType === 'commercial' ? (
+                <>
+                  <Label>Washrooms</Label>
+                  <FieldBox>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 2"
+                      placeholderTextColor={N400}
+                      value={form.bathrooms}
+                      onChangeText={(v) => upd('bathrooms')(sanitizeIntInput(v))}
+                      keyboardType="number-pad"
+                    />
+                  </FieldBox>
+                </>
+              ) : (
+                <View style={{ flexDirection: 'row', gap: 12 }}>
+                  <View style={{ flex: 1 }}>
+                    <Label>Bedrooms</Label>
+                    <FieldBox>
+                      <TextInput
+                        style={s.input}
+                        placeholder="e.g., 3"
+                        placeholderTextColor={N400}
+                        value={form.bedrooms}
+                        onChangeText={(v) => upd('bedrooms')(sanitizeIntInput(v))}
+                        keyboardType="number-pad"
+                      />
+                    </FieldBox>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Label>Bathrooms</Label>
+                    <FieldBox>
+                      <TextInput
+                        style={s.input}
+                        placeholder="e.g., 2"
+                        placeholderTextColor={N400}
+                        value={form.bathrooms}
+                        onChangeText={(v) => upd('bathrooms')(sanitizeIntInput(v))}
+                        keyboardType="number-pad"
+                      />
+                    </FieldBox>
+                  </View>
+                </View>
+              )}
+            </>
+          )}
         </View>
 
         {/* ── Amenities ── */}

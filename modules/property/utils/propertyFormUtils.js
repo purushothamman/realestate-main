@@ -130,6 +130,7 @@ export function clearIrrelevantFieldsForType(prev, nextType) {
       updated.furnishingStatus = '';
     }
   } else if (nextType === 'plot') {
+    updated.area = '';
     updated.carpetArea = '';
     updated.builtUpArea = '';
     updated.bedrooms = '';
@@ -243,15 +244,17 @@ export function validateAndBuildPropertyPayload({
   const priceCheck = parseNonNegFloat(propertyData.price, 'Price', { allowZero: false });
   if (priceCheck.error) return { errorTitle: 'Invalid Input', error: priceCheck.error };
 
-  // Area (kept strictly independent of carpet/built-up/plot area)
-  const areaCheck = parseNonNegFloat(propertyData.area, 'Area (sq ft)', { allowZero: false });
-  if (areaCheck.error) return { errorTitle: 'Invalid Input', error: areaCheck.error };
-
   const currentYear = new Date().getFullYear();
   const isApartment = type === 'apartment';
   const isVilla = type === 'villa';
   const isPlot = type === 'plot';
   const isCommercial = type === 'commercial';
+
+  // Area (kept strictly independent of carpet/built-up/plot area; not used for Plot where plot_area_sqft is primary)
+  const areaCheck = !isPlot
+    ? parseNonNegFloat(propertyData.area, 'Area (sq ft)', { allowZero: false })
+    : { value: null };
+  if (areaCheck.error) return { errorTitle: 'Invalid Input', error: areaCheck.error };
 
   const carpetAreaCheck = !isPlot
     ? parseNonNegFloat(propertyData.carpetArea, 'Carpet Area (sq ft)', { allowZero: false })
@@ -290,13 +293,13 @@ export function validateAndBuildPropertyPayload({
   if (balconiesCheck.error) return { errorTitle: 'Invalid Input', error: balconiesCheck.error };
 
   const yearBuiltCheck = !isPlot
-    ? parseNonNegInt(propertyData.yearBuilt, 'Year Built', { allowZero: false, max: currentYear + 15 })
+    ? parseNonNegInt(propertyData.yearBuilt, 'Year Built', { allowZero: false, max: currentYear })
     : { value: null };
   if (yearBuiltCheck.error) return { errorTitle: 'Invalid Input', error: yearBuiltCheck.error };
   if (yearBuiltCheck.value !== null && yearBuiltCheck.value < 1800) {
     return {
       errorTitle: 'Invalid Input',
-      error: `Year Built must be between 1800 and ${currentYear + 15}`,
+      error: `Year Built must be between 1800 and ${currentYear}`,
     };
   }
 

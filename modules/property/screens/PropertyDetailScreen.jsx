@@ -13,6 +13,7 @@ import {
     Animated,
     useWindowDimensions,
     FlatList,
+    Linking,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -48,9 +49,22 @@ import {
     Edit,
     ChevronLeft,
     ChevronRight,
+    Building2,
+    Compass,
+    Layers,
+    Check,
+    Briefcase,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
 import { useFavorites } from '../../../context/FavoritesContext';
+import {
+    getListingBadge,
+    resolvePropertyTypeInfo,
+    formatLocationLine,
+    formatIndianPrice,
+    formatFeatureForDisplay,
+    formatEnumLabel,
+} from '../utils/propertyCardUtils';
 
 // ─── Responsive Helpers ──────────────────────────────────────────────────────
 
@@ -121,7 +135,16 @@ const SpecCard = ({ icon, label, value }) => {
 
 // ─── Image Gallery ────────────────────────────────────────────────────────────
 
-const ImageGallery = ({ images, heroHeight, horizontalPad, isTablet, onBack, isSaved, onToggleSave }) => {
+const ImageGallery = ({
+    images,
+    heroHeight,
+    horizontalPad,
+    isTablet,
+    onBack,
+    isSaved,
+    onToggleSave,
+    topNavInteractive = true,
+}) => {
     const [currentIndex, setCurrentIndex] = useState(0);
     const flatListRef = useRef(null);
     const { width } = useWindowDimensions();
@@ -190,8 +213,16 @@ const ImageGallery = ({ images, heroHeight, horizontalPad, isTablet, onBack, isS
             />
 
             {/* Top Nav */}
-            <View style={[styles.topNav, { paddingHorizontal: horizontalPad }]}>
-                <TouchableOpacity style={styles.navButton} onPress={onBack} activeOpacity={0.8}>
+            <View
+                style={[styles.topNav, { paddingHorizontal: horizontalPad }]}
+                pointerEvents={topNavInteractive ? 'box-none' : 'none'}
+            >
+                <TouchableOpacity
+                    style={styles.navButton}
+                    onPress={onBack}
+                    activeOpacity={0.8}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
                     <ArrowLeft size={isTablet ? 24 : 22} color="#111827" strokeWidth={2.5} />
                 </TouchableOpacity>
                 <View style={styles.navCenter}>
@@ -280,9 +311,13 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
 
     const { isFavorited, toggleFavorite } = useFavorites();
     const [scrollY] = useState(new Animated.Value(0));
+    const [isStickyActive, setIsStickyActive] = useState(false);
+    const isStickyRef = useRef(false);
     const fadeAnim = useState(new Animated.Value(0))[0];
     const slideAnim = useState(new Animated.Value(30))[0];
-    const [fullProperty, setFullProperty] = useState(route?.params?.property || {});
+    const routeProperty = route?.params?.property || {};
+    const routePropertyId = routeProperty?.id || routeProperty?.property_id || null;
+    const [fullProperty, setFullProperty] = useState(routeProperty);
     const property = fullProperty;
     const propertyId = property.id || property.property_id;
     const isSaved = propertyId ? isFavorited(propertyId) : false;
@@ -293,17 +328,34 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
     const isBuyer = userRole === 'buyer';
     const canEdit = property?.can_edit;
 
+    // Track scroll threshold so stickyHeader & hero topNav have mutually exclusive touch handling
     useEffect(() => {
-        const propertyIdToFetch =
-            route?.params?.property?.id || route?.params?.property?.property_id;
-        if (propertyIdToFetch) {
+        const threshold = Math.max(heroHeight - 90, 120);
+        const listenerId = scrollY.addListener(({ value }) => {
+            const nextActive = value >= threshold;
+            if (nextActive !== isStickyRef.current) {
+                isStickyRef.current = nextActive;
+                setIsStickyActive(nextActive);
+            }
+        });
+        return () => {
+            scrollY.removeListener(listenerId);
+        };
+    }, [scrollY, heroHeight]);
+
+    useEffect(() => {
+        if (routeProperty && Object.keys(routeProperty).length > 0) {
+            setFullProperty(routeProperty);
+        }
+        if (routePropertyId) {
+            let cancelled = false;
             (async () => {
                 try {
                     const token = await AsyncStorage.getItem('authToken');
-                    const res = await fetch(`${API_BASE_URL}/properties/${propertyIdToFetch}`, {
+                    const res = await fetch(`${API_BASE_URL}/properties/${routePropertyId}`, {
                         headers: token ? { Authorization: `Bearer ${token}` } : {},
                     });
-                    if (res.ok) {
+                    if (res.ok && !cancelled) {
                         const data = await res.json();
                         if (data.success && data.property) {
                             setFullProperty((prev) => ({ ...prev, ...data.property }));
@@ -311,8 +363,11 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                     }
                 } catch (e) { }
             })();
+            return () => {
+                cancelled = true;
+            };
         }
-    }, []);
+    }, [routePropertyId]);
 
     useEffect(() => {
         Animated.parallel([
@@ -321,50 +376,73 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
         ]).start();
     }, []);
 
-    const propertyName = property.title || property.name;
-    const propertyAddress = [property.address, property.city, property.state]
-        .filter(Boolean)
-        .join(', ');
-    const propertyPrice =
-        property.price != null
-            ? typeof property.price === 'number'
-                ? `$${Number(property.price).toLocaleString()}`
-                : String(property.price)
-            : null;
+    const propertyName = property.title || property.name || 'Property';
+    const propertyAddress =
+        formatLocationLine(property) ||
+        [property.address, property.city, property.state].filter(Boolean).join(', ');
+    const listingBadge = getListingBadge(property);
+    const typeInfo = resolvePropertyTypeInfo(property);
+    const propertyPrice = formatIndianPrice(property);
     const propertyStatus = property.status || 'active';
-    const listingType = property.listingType || property.listing_type || 'sale';
-    const bedrooms = property.bedrooms ?? 4;
-    const bathrooms = property.bathrooms ?? 3;
-    const area = property.areaSqft ?? property.area ?? property.area_sqft ?? '3,400';
-    const builtYear = property.builtYear ?? property.built_year ?? 2021;
-    const description =
-        property.description ||
-        'Step into luxury with this stunning modern villa. This architectural masterpiece features an open floor plan with floor-to-ceiling windows that flood the space with natural light.';
+    const description = property.description ? String(property.description).trim() : '';
 
-    const listingAgent =
+    // Parse features once for both SpecsSection (Plot specs) and FeaturesSection
+    let parsedFeatures = [];
+    try {
+        const rawF = property.features;
+        if (rawF) {
+            const parsed = typeof rawF === 'string' ? JSON.parse(rawF) : rawF;
+            if (Array.isArray(parsed)) parsedFeatures = parsed.filter((f) => f && (f.name || f.feature_name));
+        }
+    } catch (e) { }
+
+    // Real Listing Owner (Agent or Builder from backend `owner`, with safe fallbacks)
+    const listingOwner =
+        property.owner ||
         property.agent ||
         route?.params?.agent ||
         property.listingAgent ||
         property.agentDetails ||
         null;
 
-    const agentName = listingAgent?.name || listingAgent?.agent_name || listingAgent?.fullName || 'Agent';
-    const agentEmail = listingAgent?.email || listingAgent?.agent_email || null;
-    const agentPhone = listingAgent?.phone || listingAgent?.agent_phone || null;
-    const agentRole =
-        listingAgent?.role === 'agent'
-            ? 'Real Estate Agent'
-            : listingAgent?.role
-                ? String(listingAgent.role)
-                : 'Real Estate Agent';
-    const agentInitials =
-        String(agentName || '')
+    const ownerId = listingOwner?.id || property.uploaded_by || null;
+    const ownerRoleKey = String(
+        listingOwner?.role || listingOwner?.type || property.uploaded_by_role || ''
+    )
+        .trim()
+        .toLowerCase();
+    const isOwnerBuilder = ownerRoleKey === 'builder';
+    const isOwnerAgent = ownerRoleKey === 'agent';
+    const ownerName =
+        listingOwner?.name ||
+        listingOwner?.agent_name ||
+        listingOwner?.fullName ||
+        (isOwnerBuilder ? 'Property Builder' : isOwnerAgent ? 'Property Agent' : 'Listing Owner');
+    const ownerEmail = listingOwner?.email || listingOwner?.agent_email || null;
+    const ownerPhone = listingOwner?.phone || listingOwner?.agent_phone || null;
+    const ownerImageUrl = getImageUrl(
+        listingOwner?.image || listingOwner?.profileImage || listingOwner?.profile_image
+    );
+    const ownerRoleLabel = isOwnerBuilder
+        ? 'Builder'
+        : isOwnerAgent
+            ? 'Agent'
+            : listingOwner?.role
+                ? String(listingOwner.role)
+                : 'Listing Owner';
+    const ownerOrgLabel = isOwnerBuilder
+        ? listingOwner?.companyName || null
+        : listingOwner?.agencyName || listingOwner?.professionalTitle || null;
+    const ownerCity = listingOwner?.city || null;
+    const ownerIsVerified = Boolean(listingOwner?.isVerified);
+    const ownerInitials =
+        String(ownerName || '')
             .trim()
             .split(/\s+/)
             .filter(Boolean)
             .slice(0, 2)
             .map((p) => p[0]?.toUpperCase())
-            .join('') || 'AG';
+            .join('') || (isOwnerBuilder ? 'BL' : 'AG');
 
     // Images
     let propertyImages = [];
@@ -398,15 +476,46 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
         else if (onBack) onBack();
     };
 
-    const handleAgentCall = () => {
-        if (!agentPhone) return Alert.alert('Agent', 'Phone number not available.');
-        Alert.alert('Call Agent', agentPhone);
+    const handleOwnerCall = () => {
+        if (!ownerPhone) return Alert.alert(ownerRoleLabel, 'Phone number is not available.');
+        Linking.openURL(`tel:${ownerPhone}`).catch(() => {
+            Alert.alert(`Call ${ownerRoleLabel}`, ownerPhone);
+        });
     };
-    const handleAgentEmail = () => {
-        if (!agentEmail) return Alert.alert('Agent', 'Email not available.');
-        Alert.alert('Email Agent', agentEmail);
+    const handleOwnerEmail = () => {
+        if (!ownerEmail) return Alert.alert(ownerRoleLabel, 'Email address is not available.');
+        Linking.openURL(`mailto:${ownerEmail}`).catch(() => {
+            Alert.alert(`Email ${ownerRoleLabel}`, ownerEmail);
+        });
     };
-    const handleAgentChat = () => Alert.alert('Chat', 'Chat feature coming soon.');
+    const handleOwnerChat = () => {
+        if (isBuyer) {
+            handleMakeOffer();
+        } else {
+            Alert.alert('Chat', 'Only buyers can start a property inquiry chat.');
+        }
+    };
+    const handleOpenOwnerProfile = () => {
+        if (!ownerId) return;
+        navigation?.navigate?.('ownerProfile', {
+            ownerId,
+            owner: {
+                id: ownerId,
+                name: ownerName,
+                email: ownerEmail,
+                phone: ownerPhone,
+                image: listingOwner?.image || listingOwner?.profileImage || null,
+                profileImage: listingOwner?.image || listingOwner?.profileImage || null,
+                role: ownerRoleKey || null,
+                type: ownerRoleKey || null,
+                companyName: listingOwner?.companyName || null,
+                agencyName: listingOwner?.agencyName || null,
+                professionalTitle: listingOwner?.professionalTitle || null,
+                city: ownerCity,
+                isVerified: ownerIsVerified,
+            },
+        });
+    };
 
     const handleMakeOffer = async () => {
         try {
@@ -582,17 +691,26 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
 
     return (
         <View style={styles.container}>
-            <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+            <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
             {/* ── Sticky Header (appears on scroll) ─────────────────────── */}
             <Animated.View
                 style={[
                     styles.stickyHeader,
-                    { opacity: stickyHeaderOpacity, paddingHorizontal: horizontalPad },
+                    {
+                        opacity: stickyHeaderOpacity,
+                        paddingHorizontal: horizontalPad,
+                        elevation: isStickyActive ? 10 : 0,
+                    },
                 ]}
-                pointerEvents={stickyHeaderOpacity === 1 ? 'auto' : 'none'}
+                pointerEvents={isStickyActive ? 'auto' : 'none'}
             >
-                <TouchableOpacity style={styles.stickyBackBtn} onPress={handleBack} activeOpacity={0.8}>
+                <TouchableOpacity
+                    style={styles.stickyBackBtn}
+                    onPress={handleBack}
+                    activeOpacity={0.8}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
                     <ArrowLeft size={20} color="#111827" strokeWidth={2.5} />
                 </TouchableOpacity>
                 <Text style={styles.stickyTitle} numberOfLines={1}>
@@ -602,6 +720,7 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                     style={styles.stickyBackBtn}
                     onPress={handleToggleFavorite}
                     activeOpacity={0.8}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
                     <Heart
                         size={20}
@@ -631,6 +750,7 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                     onBack={handleBack}
                     isSaved={isSaved}
                     onToggleSave={handleToggleFavorite}
+                    topNavInteractive={!isStickyActive}
                 />
 
                 {/* Content */}
@@ -649,26 +769,28 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                     propertyAddress={propertyAddress}
                                     propertyPrice={propertyPrice}
                                     propertyStatus={propertyStatus}
-                                    listingType={listingType}
+                                    listingBadge={listingBadge}
+                                    typeInfo={typeInfo}
                                     horizontalPad={horizontalPad}
                                     isTablet={isTablet}
                                     isDesktop={isDesktop}
                                 />
                                 <SpecsSection
-                                    bedrooms={bedrooms}
-                                    bathrooms={bathrooms}
-                                    area={area}
-                                    builtYear={builtYear}
-                                    horizontalPad={horizontalPad}
-                                    isTablet={isTablet}
-                                />
-                                <DescriptionSection
-                                    description={description}
-                                    horizontalPad={horizontalPad}
-                                    isTablet={isTablet}
-                                />
-                                <FeaturesSection
                                     property={property}
+                                    typeInfo={typeInfo}
+                                    parsedFeatures={parsedFeatures}
+                                    horizontalPad={horizontalPad}
+                                    isTablet={isTablet}
+                                />
+                                {description ? (
+                                    <DescriptionSection
+                                        description={description}
+                                        horizontalPad={horizontalPad}
+                                        isTablet={isTablet}
+                                    />
+                                ) : null}
+                                <FeaturesSection
+                                    parsedFeatures={parsedFeatures}
                                     horizontalPad={horizontalPad}
                                     isTablet={isTablet}
                                 />
@@ -682,12 +804,19 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                     width={width}
                                 />
                                 <AgentSection
-                                    agentInitials={agentInitials}
-                                    agentName={agentName}
-                                    agentRole={agentRole}
-                                    handleAgentCall={handleAgentCall}
-                                    handleAgentEmail={handleAgentEmail}
-                                    handleAgentChat={handleAgentChat}
+                                    ownerInitials={ownerInitials}
+                                    ownerName={ownerName}
+                                    ownerRoleLabel={ownerRoleLabel}
+                                    ownerOrgLabel={ownerOrgLabel}
+                                    ownerCity={ownerCity}
+                                    ownerImageUrl={ownerImageUrl}
+                                    ownerIsVerified={ownerIsVerified}
+                                    isOwnerBuilder={isOwnerBuilder}
+                                    canOpenProfile={Boolean(ownerId)}
+                                    onOpenProfile={handleOpenOwnerProfile}
+                                    handleOwnerCall={handleOwnerCall}
+                                    handleOwnerEmail={handleOwnerEmail}
+                                    handleOwnerChat={handleOwnerChat}
                                     horizontalPad={horizontalPad}
                                     isTablet={isTablet}
                                 />
@@ -701,26 +830,28 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                 propertyAddress={propertyAddress}
                                 propertyPrice={propertyPrice}
                                 propertyStatus={propertyStatus}
-                                listingType={listingType}
+                                listingBadge={listingBadge}
+                                typeInfo={typeInfo}
                                 horizontalPad={horizontalPad}
                                 isTablet={isTablet}
                                 isDesktop={isDesktop}
                             />
                             <SpecsSection
-                                bedrooms={bedrooms}
-                                bathrooms={bathrooms}
-                                area={area}
-                                builtYear={builtYear}
-                                horizontalPad={horizontalPad}
-                                isTablet={isTablet}
-                            />
-                            <DescriptionSection
-                                description={description}
-                                horizontalPad={horizontalPad}
-                                isTablet={isTablet}
-                            />
-                            <FeaturesSection
                                 property={property}
+                                typeInfo={typeInfo}
+                                parsedFeatures={parsedFeatures}
+                                horizontalPad={horizontalPad}
+                                isTablet={isTablet}
+                            />
+                            {description ? (
+                                <DescriptionSection
+                                    description={description}
+                                    horizontalPad={horizontalPad}
+                                    isTablet={isTablet}
+                                />
+                            ) : null}
+                            <FeaturesSection
+                                parsedFeatures={parsedFeatures}
                                 horizontalPad={horizontalPad}
                                 isTablet={isTablet}
                             />
@@ -732,12 +863,19 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                 width={width}
                             />
                             <AgentSection
-                                agentInitials={agentInitials}
-                                agentName={agentName}
-                                agentRole={agentRole}
-                                handleAgentCall={handleAgentCall}
-                                handleAgentEmail={handleAgentEmail}
-                                handleAgentChat={handleAgentChat}
+                                ownerInitials={ownerInitials}
+                                ownerName={ownerName}
+                                ownerRoleLabel={ownerRoleLabel}
+                                ownerOrgLabel={ownerOrgLabel}
+                                ownerCity={ownerCity}
+                                ownerImageUrl={ownerImageUrl}
+                                ownerIsVerified={ownerIsVerified}
+                                isOwnerBuilder={isOwnerBuilder}
+                                canOpenProfile={Boolean(ownerId)}
+                                onOpenProfile={handleOpenOwnerProfile}
+                                handleOwnerCall={handleOwnerCall}
+                                handleOwnerEmail={handleOwnerEmail}
+                                handleOwnerChat={handleOwnerChat}
                                 horizontalPad={horizontalPad}
                                 isTablet={isTablet}
                             />
@@ -763,24 +901,38 @@ function PropertyHeader({
     propertyAddress,
     propertyPrice,
     propertyStatus,
-    listingType,
+    listingBadge,
+    typeInfo,
     horizontalPad,
     isTablet,
     isDesktop,
 }) {
+    const listingColors = listingBadge.isRent
+        ? ['#2563EB', '#1D4ED8']
+        : ['#2D6A4F', '#1e4d38'];
+    const isVerified = Boolean(property.isVerified || property.is_verified);
+
     return (
         <View style={[styles.propertyHeader, { paddingHorizontal: horizontalPad }]}>
             <View style={styles.badgeRow}>
-                <LinearGradient colors={['#2D6A4F', '#1e4d38']} style={styles.badgeGreen}>
+                <LinearGradient colors={listingColors} style={styles.badgeGreen}>
                     <Text style={[styles.badgeGreenText, isTablet && styles.badgeTextTablet]}>
-                        {listingType === 'rent' ? 'For Rent' : 'For Sale'}
+                        {listingBadge.label}
                     </Text>
                 </LinearGradient>
+                {typeInfo?.displayName ? (
+                    <View style={styles.propertyTypeBadge}>
+                        <Building2 size={isTablet ? 15 : 13} color="#1F2937" strokeWidth={2.2} />
+                        <Text style={[styles.propertyTypeBadgeText, isTablet && styles.badgeTextTablet]}>
+                            {typeInfo.displayName}
+                        </Text>
+                    </View>
+                ) : null}
                 {(property.status === 'sold' || property.status === 'rented') && (
                     <View
                         style={[
                             styles.statusBadgeDetail,
-                            { backgroundColor: property.status === 'sold' ? '#EF4444' : '#3B82F6' },
+                            { backgroundColor: property.status === 'sold' ? '#EF4444' : '#2563EB' },
                         ]}
                     >
                         <Text style={styles.statusBadgeDetailText}>
@@ -788,17 +940,20 @@ function PropertyHeader({
                         </Text>
                     </View>
                 )}
-                <View style={styles.badgeBlue}>
-                    <View style={styles.statusDot} />
-                    <Text style={[styles.badgeBlueText, isTablet && styles.badgeTextTablet]}>
-                        {String(propertyStatus).charAt(0).toUpperCase() +
-                            String(propertyStatus).slice(1).toLowerCase()}
-                    </Text>
-                </View>
-                <View style={styles.verifiedBadge}>
-                    <Award size={isTablet ? 16 : 14} color="#2D6A4F" strokeWidth={2} />
-                    <Text style={[styles.verifiedText, isTablet && styles.badgeTextTablet]}>Verified</Text>
-                </View>
+                {propertyStatus === 'active' && (
+                    <View style={styles.badgeBlue}>
+                        <View style={styles.statusDot} />
+                        <Text style={[styles.badgeBlueText, isTablet && styles.badgeTextTablet]}>
+                            Active
+                        </Text>
+                    </View>
+                )}
+                {isVerified && (
+                    <View style={styles.verifiedBadge}>
+                        <Award size={isTablet ? 16 : 14} color="#2D6A4F" strokeWidth={2} />
+                        <Text style={[styles.verifiedText, isTablet && styles.badgeTextTablet]}>Verified</Text>
+                    </View>
+                )}
             </View>
 
             <Text
@@ -811,51 +966,247 @@ function PropertyHeader({
                 {propertyName}
             </Text>
 
-            <View style={styles.addressRow}>
-                <View style={styles.addressIconCircle}>
-                    <MapPin size={isTablet ? 16 : 14} color="#2D6A4F" strokeWidth={2} />
+            {propertyAddress ? (
+                <View style={styles.addressRow}>
+                    <View style={styles.addressIconCircle}>
+                        <MapPin size={isTablet ? 16 : 14} color="#2D6A4F" strokeWidth={2} />
+                    </View>
+                    <Text style={[styles.address, isTablet && styles.addressTablet]}>
+                        {propertyAddress}
+                    </Text>
                 </View>
-                <Text style={[styles.address, isTablet && styles.addressTablet]}>
-                    {propertyAddress}
-                </Text>
-            </View>
+            ) : null}
 
-            <View style={styles.priceContainer}>
-                <Text style={[styles.price, isTablet && styles.priceTablet]}>{propertyPrice}</Text>
-                <View style={styles.priceTag}>
-                    <TrendingUp size={isTablet ? 18 : 16} color="#10b981" strokeWidth={2.5} />
-                    <Text style={[styles.priceChange, isTablet && styles.priceChangeTablet]}>+2.5%</Text>
+            {propertyPrice ? (
+                <View style={styles.priceContainer}>
+                    <Text style={[styles.price, isTablet && styles.priceTablet]}>{propertyPrice}</Text>
                 </View>
-            </View>
+            ) : null}
         </View>
     );
 }
 
-function SpecsSection({ bedrooms, bathrooms, area, builtYear, horizontalPad, isTablet }) {
+function parsePositiveNum(raw) {
+    if (raw === null || raw === undefined || raw === '') return null;
+    if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? raw : null;
+    const cleaned = String(raw).replace(/sq\s*ft/gi, '').replace(/[^0-9.]/g, '').trim();
+    if (!cleaned) return null;
+    const num = Number(cleaned);
+    return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTablet }) {
+    const iconSize = isTablet ? 24 : 20;
+    const currentYear = new Date().getFullYear();
+
+    const getRawFeatureVal = (key) => {
+        const target = key.toLowerCase();
+        const found = (parsedFeatures || []).find(
+            (f) => String(f.name || f.feature_name || '').trim().toLowerCase() === target
+        );
+        if (!found) return null;
+        const val = found.value ?? found.feature_value;
+        return val !== undefined && val !== null && String(val).trim() !== '' ? String(val).trim() : null;
+    };
+
+    const rawYearBuilt = property.year_built ?? property.builtYear ?? property.built_year;
+    const validYearBuilt =
+        rawYearBuilt !== null &&
+        rawYearBuilt !== undefined &&
+        rawYearBuilt !== '' &&
+        Number.isFinite(Number(rawYearBuilt)) &&
+        Number(rawYearBuilt) >= 1800 &&
+        Number(rawYearBuilt) <= currentYear
+            ? Math.floor(Number(rawYearBuilt))
+            : null;
+
+    const primaryCards = [];
+    const detailPills = [];
+
+    if (typeInfo.isPlot) {
+        // Plot: use plot_area_sqft first, fall back to area_sqft for legacy records; NO bedrooms/bathrooms/built year
+        const plotArea =
+            parsePositiveNum(property.plot_area_sqft ?? property.plotAreaSqft) ??
+            parsePositiveNum(property.area_sqft ?? property.areaSqft ?? property.area ?? property.sqft);
+        if (plotArea !== null) {
+            primaryCards.push({
+                key: 'plot_area',
+                icon: <Maximize size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Plot Area',
+                value: `${Math.round(plotArea).toLocaleString('en-IN')} sq ft`,
+            });
+        }
+        const facing = String(property.facing || '').trim();
+        if (facing) {
+            primaryCards.push({
+                key: 'facing',
+                icon: <Compass size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Facing',
+                value: facing,
+            });
+        }
+        const roadWidth = parsePositiveNum(getRawFeatureVal('road_width_ft'));
+        if (roadWidth !== null) {
+            primaryCards.push({
+                key: 'road_width',
+                icon: <Navigation size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Road Width',
+                value: `${roadWidth} ft`,
+            });
+        }
+        const zoning = formatEnumLabel(getRawFeatureVal('zoning_type'));
+        if (zoning) {
+            primaryCards.push({
+                key: 'zoning',
+                icon: <Trees size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Zoning',
+                value: zoning,
+            });
+        }
+    } else if (typeInfo.isCommercial) {
+        // Commercial: NO bedrooms; show subtype, washrooms, area, built year only when present
+        const subtypeLabel = formatEnumLabel(property.commercial_subtype || property.commercialSubtype);
+        if (subtypeLabel) {
+            primaryCards.push({
+                key: 'subtype',
+                icon: <Briefcase size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Type',
+                value: subtypeLabel,
+            });
+        }
+        const washrooms = parsePositiveNum(property.bathrooms ?? property.baths);
+        if (washrooms !== null) {
+            primaryCards.push({
+                key: 'washrooms',
+                icon: <Bath size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Washrooms',
+                value: String(Math.floor(washrooms)),
+            });
+        }
+        const commArea =
+            parsePositiveNum(property.carpet_area_sqft ?? property.carpetAreaSqft) ??
+            parsePositiveNum(property.built_up_area_sqft ?? property.builtUpAreaSqft) ??
+            parsePositiveNum(property.area_sqft ?? property.areaSqft ?? property.area ?? property.sqft);
+        if (commArea !== null) {
+            primaryCards.push({
+                key: 'area',
+                icon: <Maximize size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Area',
+                value: `${Math.round(commArea).toLocaleString('en-IN')} sq ft`,
+            });
+        }
+        if (validYearBuilt !== null) {
+            primaryCards.push({
+                key: 'built',
+                icon: <Calendar size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Year Built',
+                value: String(validYearBuilt),
+            });
+        }
+    } else {
+        // Residential (Apartment / Villa) — show only real non-null values
+        const beds = parsePositiveNum(property.bedrooms ?? property.beds);
+        if (beds !== null) {
+            primaryCards.push({
+                key: 'bedrooms',
+                icon: <Bed size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Bedrooms',
+                value: String(Math.floor(beds)),
+            });
+        }
+        const baths = parsePositiveNum(property.bathrooms ?? property.baths);
+        if (baths !== null) {
+            primaryCards.push({
+                key: 'bathrooms',
+                icon: <Bath size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Bathrooms',
+                value: String(Math.floor(baths)),
+            });
+        }
+        const primaryArea =
+            parsePositiveNum(property.area_sqft ?? property.areaSqft) ??
+            parsePositiveNum(property.built_up_area_sqft ?? property.builtUpAreaSqft) ??
+            parsePositiveNum(property.carpet_area_sqft ?? property.carpetAreaSqft) ??
+            parsePositiveNum(property.plot_area_sqft ?? property.plotAreaSqft) ??
+            parsePositiveNum(property.area ?? property.sqft);
+        if (primaryArea !== null) {
+            primaryCards.push({
+                key: 'area',
+                icon: <Maximize size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Area',
+                value: `${Math.round(primaryArea).toLocaleString('en-IN')} sq ft`,
+            });
+        }
+        if (validYearBuilt !== null) {
+            primaryCards.push({
+                key: 'built',
+                icon: <Calendar size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Year Built',
+                value: String(validYearBuilt),
+            });
+        }
+    }
+
+    // Secondary structured spec pills (for built properties — never shown if null)
+    if (!typeInfo.isPlot) {
+        const carpet = parsePositiveNum(property.carpet_area_sqft ?? property.carpetAreaSqft);
+        const builtUp = parsePositiveNum(property.built_up_area_sqft ?? property.builtUpAreaSqft);
+        const villaPlot = typeInfo.key === 'villa' ? parsePositiveNum(property.plot_area_sqft ?? property.plotAreaSqft) : null;
+        if (carpet !== null) detailPills.push(`Carpet: ${Math.round(carpet).toLocaleString('en-IN')} sq ft`);
+        if (builtUp !== null) detailPills.push(`Built-up: ${Math.round(builtUp).toLocaleString('en-IN')} sq ft`);
+        if (villaPlot !== null) detailPills.push(`Plot: ${Math.round(villaPlot).toLocaleString('en-IN')} sq ft`);
+
+        if (typeInfo.isResidential && property.balconies != null && Number(property.balconies) > 0) {
+            const b = Math.floor(Number(property.balconies));
+            detailPills.push(`${b} ${b === 1 ? 'Balcony' : 'Balconies'}`);
+        }
+        const floorNum = property.floor_number ?? property.floorNumber;
+        const totalFloors = property.total_floors ?? property.totalFloors;
+        if (floorNum !== null && floorNum !== undefined && floorNum !== '') {
+            const floorText = Number(floorNum) === 0 ? 'Ground Floor' : `Floor ${floorNum}`;
+            detailPills.push(totalFloors ? `${floorText} of ${totalFloors}` : floorText);
+        } else if (totalFloors != null && Number(totalFloors) > 0) {
+            detailPills.push(`${totalFloors} ${Number(totalFloors) === 1 ? 'Floor' : 'Floors'}`);
+        }
+        const furnishing = formatEnumLabel(property.furnishing_status || property.furnishingStatus);
+        if (furnishing) detailPills.push(furnishing);
+        const possession = formatEnumLabel(property.possession_status || property.possessionStatus);
+        if (possession) detailPills.push(possession);
+        if (property.parking_spaces != null && Number(property.parking_spaces) > 0) {
+            const p = Math.floor(Number(property.parking_spaces));
+            detailPills.push(`${p} Parking`);
+        }
+        if (property.facing) detailPills.push(`${property.facing} Facing`);
+    }
+
+    if (primaryCards.length === 0 && detailPills.length === 0) {
+        return null;
+    }
+
     return (
         <View style={[styles.specsSection, { paddingHorizontal: horizontalPad }]}>
-            <View style={styles.specsGrid}>
-                <SpecCard
-                    icon={<Bed size={isTablet ? 26 : 22} color="#2D6A4F" strokeWidth={2.5} />}
-                    label="Bedrooms"
-                    value={bedrooms}
-                />
-                <SpecCard
-                    icon={<Bath size={isTablet ? 26 : 22} color="#2D6A4F" strokeWidth={2.5} />}
-                    label="Bathrooms"
-                    value={bathrooms}
-                />
-                <SpecCard
-                    icon={<Maximize size={isTablet ? 26 : 22} color="#2D6A4F" strokeWidth={2.5} />}
-                    label="Area"
-                    value={area}
-                />
-                <SpecCard
-                    icon={<Calendar size={isTablet ? 26 : 22} color="#2D6A4F" strokeWidth={2.5} />}
-                    label="Built"
-                    value={builtYear}
-                />
-            </View>
+            {primaryCards.length > 0 && (
+                <View style={styles.specsGrid}>
+                    {primaryCards.map((item) => (
+                        <SpecCard
+                            key={item.key}
+                            icon={item.icon}
+                            label={item.label}
+                            value={item.value}
+                        />
+                    ))}
+                </View>
+            )}
+            {detailPills.length > 0 && (
+                <View style={styles.extraSpecsRow}>
+                    {detailPills.map((text, i) => (
+                        <View key={i} style={styles.extraSpecPill}>
+                            <Layers size={13} color="#2D6A4F" strokeWidth={2.2} />
+                            <Text style={styles.extraSpecText}>{text}</Text>
+                        </View>
+                    ))}
+                </View>
+            )}
         </View>
     );
 }
@@ -893,36 +1244,35 @@ function DescriptionSection({ description, horizontalPad, isTablet }) {
     );
 }
 
-function FeaturesSection({ property, horizontalPad, isTablet }) {
+function FeaturesSection({ parsedFeatures, horizontalPad, isTablet }) {
     const iconMap = {
-        pool: <Droplet size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        garage: <Car size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        parking: <Car size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        fireplace: <Flame size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        wifi: <Wifi size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        internet: <Wifi size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        gym: <Dumbbell size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        garden: <Trees size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        security: <ShieldCheck size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        theater: <Video size={16} color="#2D6A4F" strokeWidth={2.5} />,
-        home: <Home size={16} color="#2D6A4F" strokeWidth={2.5} />,
+        pool: <Droplet size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        garage: <Car size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        parking: <Car size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        fireplace: <Flame size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        wifi: <Wifi size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        internet: <Wifi size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        gym: <Dumbbell size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        garden: <Trees size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        security: <ShieldCheck size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        theater: <Video size={15} color="#2D6A4F" strokeWidth={2.5} />,
+        home: <Home size={15} color="#2D6A4F" strokeWidth={2.5} />,
     };
-    const getIcon = (name) => {
-        const key = (name || '').toLowerCase();
+    const getIcon = (key, isBoolean) => {
+        const lower = (key || '').toLowerCase();
         for (const k of Object.keys(iconMap)) {
-            if (key.includes(k)) return iconMap[k];
+            if (lower.includes(k)) return iconMap[k];
         }
-        return <CheckCircle size={16} color="#2D6A4F" strokeWidth={2.5} />;
+        return isBoolean ? (
+            <Check size={15} color="#2D6A4F" strokeWidth={3} />
+        ) : (
+            <CheckCircle size={15} color="#2D6A4F" strokeWidth={2.5} />
+        );
     };
 
-    let featuresList = [];
-    try {
-        const raw = property.features;
-        if (raw) {
-            const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            if (Array.isArray(parsed)) featuresList = parsed.filter((f) => f && f.name);
-        }
-    } catch (e) { }
+    const displayFeatures = (parsedFeatures || [])
+        .map((feature) => formatFeatureForDisplay(feature))
+        .filter(Boolean);
 
     return (
         <View style={[styles.featuresSection, { paddingHorizontal: horizontalPad }]}>
@@ -933,14 +1283,12 @@ function FeaturesSection({ property, horizontalPad, isTablet }) {
                 <View style={styles.sectionDivider} />
             </View>
             <View style={styles.featuresGrid}>
-                {featuresList.length > 0 ? (
-                    featuresList.map((feature, idx) => (
+                {displayFeatures.length > 0 ? (
+                    displayFeatures.map((feature, idx) => (
                         <FeatureChip
-                            key={idx}
-                            icon={getIcon(feature.name)}
-                            label={
-                                feature.value ? `${feature.name}: ${feature.value}` : feature.name
-                            }
+                            key={`${feature.key}-${idx}`}
+                            icon={getIcon(feature.key, feature.isBoolean)}
+                            label={feature.fullLabel}
                         />
                     ))
                 ) : (
@@ -1035,59 +1383,97 @@ function LocationSection({ propertyAddress, propertyImages, horizontalPad, isTab
 }
 
 function AgentSection({
-    agentInitials,
-    agentName,
-    agentRole,
-    handleAgentCall,
-    handleAgentEmail,
-    handleAgentChat,
+    ownerInitials,
+    ownerName,
+    ownerRoleLabel,
+    ownerOrgLabel,
+    ownerCity,
+    ownerImageUrl,
+    ownerIsVerified,
+    isOwnerBuilder,
+    canOpenProfile,
+    onOpenProfile,
+    handleOwnerCall,
+    handleOwnerEmail,
+    handleOwnerChat,
     horizontalPad,
     isTablet,
 }) {
+    const [imgError, setImgError] = useState(false);
+
+    useEffect(() => {
+        setImgError(false);
+    }, [ownerImageUrl]);
+
+    const showAvatarPhoto = Boolean(ownerImageUrl) && !imgError;
+    const secondaryLine = [ownerOrgLabel, ownerCity].filter(Boolean).join(' · ');
+
     return (
         <View style={[styles.agentSection, { paddingHorizontal: horizontalPad }]}>
             <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, isTablet && styles.sectionTitleTablet]}>
-                    Contact Agent
+                    {isOwnerBuilder ? 'Contact Builder' : 'Contact Agent'}
                 </Text>
                 <View style={styles.sectionDivider} />
             </View>
             <View style={styles.agentCard}>
-                <View style={styles.agentHeader}>
-                    <LinearGradient
-                        colors={['#2D6A4F', '#1e4d38']}
-                        style={[styles.agentAvatar, isTablet && styles.agentAvatarTablet]}
-                    >
-                        <Text
-                            style={[
-                                styles.agentInitials,
-                                isTablet && styles.agentInitialsTablet,
-                            ]}
+                <TouchableOpacity
+                    style={styles.agentHeader}
+                    activeOpacity={canOpenProfile ? 0.75 : 1}
+                    disabled={!canOpenProfile}
+                    onPress={onOpenProfile}
+                >
+                    {showAvatarPhoto ? (
+                        <Image
+                            source={{ uri: ownerImageUrl }}
+                            style={[styles.agentAvatarImage, isTablet && styles.agentAvatarTablet]}
+                            onError={() => setImgError(true)}
+                        />
+                    ) : (
+                        <LinearGradient
+                            colors={['#2D6A4F', '#1e4d38']}
+                            style={[styles.agentAvatar, isTablet && styles.agentAvatarTablet]}
                         >
-                            {agentInitials}
-                        </Text>
-                    </LinearGradient>
+                            <Text
+                                style={[
+                                    styles.agentInitials,
+                                    isTablet && styles.agentInitialsTablet,
+                                ]}
+                            >
+                                {ownerInitials}
+                            </Text>
+                        </LinearGradient>
+                    )}
                     <View style={styles.agentInfo}>
-                        <Text style={[styles.agentName, isTablet && styles.agentNameTablet]}>
-                            {agentName}
+                        <Text style={[styles.agentName, isTablet && styles.agentNameTablet]} numberOfLines={1}>
+                            {ownerName}
                         </Text>
-                        <Text style={[styles.agentRole, isTablet && styles.agentRoleTablet]}>
-                            {agentRole}
-                        </Text>
-                        <View style={styles.agentRatingRow}>
-                            {[1, 2, 3, 4, 5].map((i) => (
-                                <Star
-                                    key={i}
-                                    size={14}
-                                    color="#F59E0B"
-                                    fill="#F59E0B"
-                                    strokeWidth={1.5}
-                                />
-                            ))}
-                            <Text style={styles.agentRatingText}>5.0 · 48 reviews</Text>
+                        <View style={styles.ownerRoleRow}>
+                            <View style={styles.ownerRolePill}>
+                                <Text style={styles.ownerRolePillText}>{ownerRoleLabel}</Text>
+                            </View>
+                            {ownerIsVerified && (
+                                <View style={styles.ownerVerifiedPill}>
+                                    <CheckCircle size={12} color="#2D6A4F" strokeWidth={2.5} />
+                                    <Text style={styles.ownerVerifiedText}>Verified</Text>
+                                </View>
+                            )}
                         </View>
+                        {secondaryLine ? (
+                            <Text style={[styles.agentRole, isTablet && styles.agentRoleTablet]} numberOfLines={1}>
+                                {secondaryLine}
+                            </Text>
+                        ) : null}
+                        {canOpenProfile && (
+                            <Text style={styles.viewProfileHint}>Tap to view profile</Text>
+                        )}
                     </View>
-                </View>
+                    {canOpenProfile && (
+                        <View style={styles.ownerChevronWrap}>
+                            <ChevronRight size={20} color="#6B7280" strokeWidth={2.2} />
+                        </View>
+                    )}
+                </TouchableOpacity>
                 <View style={styles.contactButtons}>
                     {[
                         {
@@ -1099,7 +1485,7 @@ function AgentSection({
                                     strokeWidth={2.5}
                                 />
                             ),
-                            onPress: handleAgentCall,
+                            onPress: handleOwnerCall,
                         },
                         {
                             label: 'Email',
@@ -1110,7 +1496,7 @@ function AgentSection({
                                     strokeWidth={2.5}
                                 />
                             ),
-                            onPress: handleAgentEmail,
+                            onPress: handleOwnerEmail,
                         },
                         {
                             label: 'Chat',
@@ -1121,7 +1507,7 @@ function AgentSection({
                                     strokeWidth={2.5}
                                 />
                             ),
-                            onPress: handleAgentChat,
+                            onPress: handleOwnerChat,
                         },
                     ].map(({ label, icon, onPress }) => (
                         <TouchableOpacity
@@ -1173,15 +1559,14 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        paddingTop: Platform.OS === 'ios' ? 52 : 42,
-        paddingBottom: 14,
+        paddingTop: 12,
+        paddingBottom: 12,
         borderBottomWidth: 1,
         borderBottomColor: '#E5E7EB',
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 2 },
         shadowOpacity: 0.08,
         shadowRadius: 8,
-        elevation: 8,
     },
     stickyBackBtn: {
         width: 40,
@@ -1209,7 +1594,7 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingTop: Platform.OS === 'ios' ? 50 : 40,
+        paddingTop: 16,
         paddingBottom: 16,
         zIndex: 10,
     },
@@ -1334,6 +1719,23 @@ const styles = StyleSheet.create({
     },
     badgeGreenText: { color: '#FFF', fontSize: 12, fontWeight: '700', letterSpacing: 0.5 },
     badgeTextTablet: { fontSize: 14 },
+    propertyTypeBadge: {
+        backgroundColor: '#F3F4F6',
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+    },
+    propertyTypeBadgeText: {
+        color: '#1F2937',
+        fontSize: 12,
+        fontWeight: '700',
+        letterSpacing: 0.3,
+    },
     badgeBlue: {
         backgroundColor: '#E8F5E9',
         paddingHorizontal: 14,
@@ -1405,9 +1807,11 @@ const styles = StyleSheet.create({
         borderTopWidth: 1,
         borderTopColor: '#F3F4F6',
     },
-    specsGrid: { flexDirection: 'row', gap: 10, flexWrap: 'nowrap' },
+    specsGrid: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
     specCard: {
-        flex: 1,
+        flexGrow: 1,
+        flexBasis: '22%',
+        minWidth: 78,
         backgroundColor: '#FFFFFF',
         borderRadius: 16,
         padding: 14,
@@ -1419,7 +1823,28 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.05,
         shadowRadius: 6,
         elevation: 3,
-        minWidth: 0,
+    },
+    extraSpecsRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: 12,
+    },
+    extraSpecPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        backgroundColor: '#FFFFFF',
+        paddingHorizontal: 12,
+        paddingVertical: 7,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+    },
+    extraSpecText: {
+        fontSize: 12.5,
+        fontWeight: '600',
+        color: '#374151',
     },
     specCardTablet: { padding: 20, borderRadius: 20 },
     specIconContainer: { marginBottom: 8 },
@@ -1583,7 +2008,7 @@ const styles = StyleSheet.create({
         borderWidth: 1.5,
         borderColor: '#E5E7EB',
     },
-    agentHeader: { flexDirection: 'row', gap: 16, marginBottom: 20 },
+    agentHeader: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 20 },
     agentAvatar: {
         width: 64,
         height: 64,
@@ -1592,14 +2017,41 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         flexShrink: 0,
     },
+    agentAvatarImage: {
+        width: 64,
+        height: 64,
+        borderRadius: 32,
+        backgroundColor: '#E5E7EB',
+        flexShrink: 0,
+    },
     agentAvatarTablet: { width: 80, height: 80, borderRadius: 40 },
     agentInitials: { fontSize: 20, fontWeight: '800', color: '#FFF', letterSpacing: 1 },
     agentInitialsTablet: { fontSize: 26 },
     agentInfo: { flex: 1, justifyContent: 'center' },
-    agentName: { fontSize: 17, fontWeight: '700', color: '#111827', marginBottom: 2 },
+    agentName: { fontSize: 17, fontWeight: '700', color: '#111827', marginBottom: 4 },
     agentNameTablet: { fontSize: 21 },
-    agentRole: { fontSize: 13, color: '#6B7280', marginBottom: 6, fontWeight: '500' },
+    ownerRoleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 4 },
+    ownerRolePill: {
+        backgroundColor: '#E8F5E9',
+        paddingHorizontal: 9,
+        paddingVertical: 2,
+        borderRadius: 9,
+    },
+    ownerRolePillText: { fontSize: 11.5, fontWeight: '700', color: '#2D6A4F' },
+    ownerVerifiedPill: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 3,
+        backgroundColor: '#ECFDF5',
+        paddingHorizontal: 8,
+        paddingVertical: 2,
+        borderRadius: 9,
+    },
+    ownerVerifiedText: { fontSize: 11.5, fontWeight: '700', color: '#2D6A4F' },
+    agentRole: { fontSize: 13, color: '#6B7280', marginBottom: 2, fontWeight: '500' },
     agentRoleTablet: { fontSize: 15 },
+    viewProfileHint: { fontSize: 12, color: '#2D6A4F', fontWeight: '600', marginTop: 2 },
+    ownerChevronWrap: { justifyContent: 'center', alignItems: 'center', paddingLeft: 4 },
     agentRatingRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
     agentRatingText: { fontSize: 12, color: '#6B7280', marginLeft: 4, fontWeight: '600' },
     contactButtons: { flexDirection: 'row', gap: 10 },

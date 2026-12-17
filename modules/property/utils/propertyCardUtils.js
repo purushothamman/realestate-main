@@ -11,6 +11,8 @@ const LABEL_MAP = {
   furnished: 'Furnished',
   bare_shell: 'Bare Shell',
   warm_shell: 'Warm Shell',
+  ready_to_move: 'Ready to Move',
+  under_construction: 'Under Construction',
   office: 'Office',
   shop: 'Shop',
   warehouse: 'Warehouse',
@@ -21,6 +23,99 @@ const LABEL_MAP = {
   mixed_use: 'Mixed Use',
   industrial: 'Industrial',
 };
+
+const FEATURE_META_MAP = {
+  wifi: { label: 'Wi-Fi' },
+  internet: { label: 'High-Speed Internet' },
+  parking: { label: 'Parking' },
+  gym: { label: 'Gym' },
+  garden: { label: 'Garden' },
+  security: { label: '24/7 Security' },
+  pool: { label: 'Swimming Pool' },
+  lift: { label: 'Lift' },
+  elevator: { label: 'Lift' },
+  private_garden: { label: 'Private Garden' },
+  boundary_wall: { label: 'Boundary Wall' },
+  corner_plot: { label: 'Corner Plot' },
+  pantry: { label: 'Pantry' },
+  power_backup: { label: 'Power Backup' },
+  water_supply: { label: '24/7 Water Supply' },
+  cctv: { label: 'CCTV Surveillance' },
+  clubhouse: { label: 'Clubhouse' },
+  plot_length_ft: { label: 'Plot Length', unit: 'ft' },
+  plot_width_ft: { label: 'Plot Width', unit: 'ft' },
+  road_width_ft: { label: 'Road Width', unit: 'ft' },
+  zoning_type: { label: 'Zoning' },
+};
+
+const FALSY_FEATURE_VALUES = new Set(['false', '0', 'no', 'off', 'disabled', 'none', 'n/a']);
+const TRUTHY_FEATURE_VALUES = new Set(['true', '1', 'yes', 'on', 'enabled', 'available']);
+
+export function humanizeKey(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const lower = str.toLowerCase();
+  if (LABEL_MAP[lower]) return LABEL_MAP[lower];
+  if (FEATURE_META_MAP[lower]?.label) return FEATURE_META_MAP[lower].label;
+  return str
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+/**
+ * Formats a property_features record ({ name, value }) for UI display without modifying DB keys.
+ * - Hides disabled boolean features (returns null for 'false'/'0'/'no').
+ * - Formats enabled boolean features cleanly without ': true' (e.g. "Boundary Wall", "Corner Plot").
+ * - Converts snake_case keys and values to readable labels (e.g. "Plot Length: 60 ft", "Zoning: Mixed Use").
+ */
+export function formatFeatureForDisplay(feature) {
+  if (!feature) return null;
+  const rawName = String(feature.name ?? feature.feature_name ?? '').trim();
+  if (!rawName) return null;
+
+  const key = rawName.toLowerCase();
+  const meta = FEATURE_META_MAP[key];
+  const label = meta?.label || humanizeKey(rawName);
+  const rawVal = feature.value ?? feature.feature_value;
+
+  if (rawVal === false) return null;
+  if (rawVal === true || rawVal === null || rawVal === undefined || String(rawVal).trim() === '') {
+    return { key, label, isBoolean: true, valueText: null, fullLabel: label };
+  }
+
+  const trimmedVal = String(rawVal).trim();
+  const lowerVal = trimmedVal.toLowerCase();
+
+  if (FALSY_FEATURE_VALUES.has(lowerVal)) {
+    return null;
+  }
+
+  if (TRUTHY_FEATURE_VALUES.has(lowerVal)) {
+    return { key, label, isBoolean: true, valueText: null, fullLabel: label };
+  }
+
+  let valueText = LABEL_MAP[lowerVal] || (trimmedVal.includes('_') ? humanizeKey(trimmedVal) : trimmedVal);
+  if (meta?.unit && !lowerVal.endsWith(meta.unit.toLowerCase())) {
+    valueText = `${valueText} ${meta.unit}`;
+  }
+
+  return {
+    key,
+    label,
+    isBoolean: false,
+    valueText,
+    fullLabel: `${label}: ${valueText}`,
+  };
+}
+
+export function formatEnumLabel(raw) {
+  if (!raw) return null;
+  const key = String(raw).trim().toLowerCase();
+  if (!key) return null;
+  return LABEL_MAP[key] || humanizeKey(key);
+}
 
 function parsePositiveNumber(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
