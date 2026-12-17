@@ -38,6 +38,7 @@ import { useFavorites } from '../../../context/FavoritesContext';
 import { useUser } from '../../../context/UserContext';
 import { useNotifications } from '../../../context/NotificationsContext';
 import NotificationRequestPopup from '../../../components/NotificationRequestPopup';
+import PropertyCard from '../../property/components/PropertyCard';
 
 
 
@@ -631,90 +632,15 @@ export default function HomeScreen({ navigation, onProfilePress }) {
               contentContainerStyle={styles.featuredScrollContent}
             >
               {properties.slice(0, 7).map((property) => (
-                <TouchableOpacity
+                <PropertyCard
                   key={property.id}
-                  style={styles.propertyCard}
-                  onPress={() => handlePropertyClick(property)}
-                  activeOpacity={0.9}
-                >
-                  {/* Property Image */}
-                  <View style={[styles.propertyImageContainer, (property.status === 'sold' || property.status === 'rented') && { opacity: 0.6 }]}>
-                    <Image
-                      source={{ uri: getImageUrl(property.image || property.imageUrl) || DEFAULT_PROPERTY_IMAGE }}
-                      style={styles.propertyImage}
-                      resizeMode="cover"
-                    />
-                    {/* Status Badge */}
-                    {(property.status === 'sold' || property.status === 'rented') && (
-                      <View style={[styles.statusBadge, { backgroundColor: property.status === 'sold' ? '#EF4444' : '#3B82F6' }]}>
-                        <Text style={styles.statusBadgeText}>
-                          {property.status === 'sold' ? 'Sold' : 'Rented'}
-                        </Text>
-                      </View>
-                    )}
-                    {/* Type Badge */}
-                    <View style={styles.typeBadge}>
-                      <Text style={styles.typeBadgeText}>
-                        {property.type || property.listingType}
-                      </Text>
-                    </View>
-                    {/* Favorite Button */}
-                    <TouchableOpacity
-                      style={styles.favoriteButton}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        toggleFavorite(property.id);
-                      }}
-                    >
-                      <Heart
-                        color={isFavorited(property.id) ? '#EF4444' : '#374151'}
-                        size={16}
-                        strokeWidth={2}
-                        fill={isFavorited(property.id) ? '#EF4444' : 'none'}
-                      />
-                    </TouchableOpacity>
-                  </View>
-
-                  {/* Property Details */}
-                  <View style={styles.propertyDetails}>
-                    <Text style={styles.propertyTitle} numberOfLines={1}>
-                      {property.title || property.name}
-                    </Text>
-                    <View style={styles.propertyLocation}>
-                      <MapPin color="#9CA3AF" size={12} strokeWidth={2} />
-                      <Text style={styles.propertyLocationText} numberOfLines={1}>
-                        {property.location || property.address}
-                      </Text>
-                    </View>
-
-                    {/* Property Stats */}
-                    <View style={styles.propertyStats}>
-                      <View style={styles.propertyStat}>
-                        <Bed color="#9CA3AF" size={16} strokeWidth={2} />
-                        <Text style={styles.propertyStatText}>
-                          {property.bedrooms || property.beds}
-                        </Text>
-                      </View>
-                      <View style={styles.propertyStat}>
-                        <Bath color="#9CA3AF" size={16} strokeWidth={2} />
-                        <Text style={styles.propertyStatText}>
-                          {property.bathrooms || property.baths}
-                        </Text>
-                      </View>
-                      <View style={styles.propertyStat}>
-                        <Maximize color="#9CA3AF" size={16} strokeWidth={2} />
-                        <Text style={styles.propertyStatText}>
-                          {property.area || property.sqft}
-                        </Text>
-                      </View>
-                    </View>
-
-                    {/* Price */}
-                    <Text style={styles.propertyPrice}>
-                      ${property.price?.toLocaleString() || property.price}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
+                  property={property}
+                  style={{ width: 270 }}
+                  imageHeight={150}
+                  isFavorited={isFavorited(property.id)}
+                  onToggleFavorite={toggleFavorite}
+                  onPress={handlePropertyClick}
+                />
               ))}
             </ScrollView>
           )}
@@ -726,60 +652,14 @@ export default function HomeScreen({ navigation, onProfilePress }) {
             <Text style={styles.sectionTitle}>Recommended for You</Text>
             <View style={styles.recommendedList}>
               {properties.slice(0, 3).map((property) => (
-                <TouchableOpacity
+                <PropertyCard
                   key={property.id}
-                  style={styles.recommendedCard}
-                  onPress={() => handlePropertyClick(property)}
-                  activeOpacity={0.9}
-                >
-                  <View style={[styles.recommendedImageContainer, (property.status === 'sold' || property.status === 'rented') && { opacity: 0.6 }]}>
-                    <Image
-                      source={{ uri: getImageUrl(property.image || property.imageUrl) || DEFAULT_PROPERTY_IMAGE }}
-                      style={styles.recommendedImage}
-                      resizeMode="cover"
-                    />
-                    {/* Status Badge */}
-                    {(property.status === 'sold' || property.status === 'rented') && (
-                      <View style={[styles.statusBadgeSmall, { backgroundColor: property.status === 'sold' ? '#EF4444' : '#3B82F6' }]}>
-                        <Text style={styles.statusBadgeTextSmall}>
-                          {property.status === 'sold' ? 'Sold' : 'Rented'}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                  <View style={styles.recommendedDetails}>
-                    <View style={styles.recommendedTop}>
-                      <Text style={styles.recommendedTitle} numberOfLines={1}>
-                        {property.title || property.name}
-                      </Text>
-                      <View style={styles.recommendedLocation}>
-                        <MapPin color="#9CA3AF" size={12} strokeWidth={2} />
-                        <Text style={styles.recommendedLocationText} numberOfLines={1}>
-                          {property.location || property.address}
-                        </Text>
-                      </View>
-                    </View>
-                    <View style={styles.recommendedBottom}>
-                      <Text style={styles.recommendedPrice}>
-                        ${property.price?.toLocaleString() || property.price}
-                      </Text>
-                      <View style={styles.recommendedStats}>
-                        <View style={styles.recommendedStat}>
-                          <Bed color="#9CA3AF" size={12} strokeWidth={2} />
-                          <Text style={styles.recommendedStatText}>
-                            {property.bedrooms || property.beds}
-                          </Text>
-                        </View>
-                        <View style={styles.recommendedStat}>
-                          <Bath color="#9CA3AF" size={12} strokeWidth={2} />
-                          <Text style={styles.recommendedStatText}>
-                            {property.bathrooms || property.baths}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                  </View>
-                </TouchableOpacity>
+                  property={property}
+                  imageHeight={180}
+                  isFavorited={isFavorited(property.id)}
+                  onToggleFavorite={toggleFavorite}
+                  onPress={handlePropertyClick}
+                />
               ))}
             </View>
           </View>

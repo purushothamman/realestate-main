@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { API_BASE_URL, getImageUrl } from '../../../utils/api';
 import { useFavorites } from '../../../context/FavoritesContext';
+import PropertyCard from '../components/PropertyCard';
 import {
   Search,
   Home,
@@ -58,212 +59,6 @@ const CARD_WIDTH = getResponsiveValue(
   (SCREEN_WIDTH - 48) / 2,
   (SCREEN_WIDTH - 80) / 3
 );
-
-const PropertyResultCard = ({
-  image,
-  price,
-  title,
-  location,
-  beds,
-  baths,
-  sqft,
-  highlights,
-  imageCount = 1,
-  featured = false,
-  saved = false,
-  onToggleSave,
-  onQuickView,
-  index,
-}) => {
-  const fadeAnim = useRef(new Animated.Value(0)).current;
-  const slideAnim = useRef(new Animated.Value(50)).current;
-  const scaleAnim = useRef(new Animated.Value(0.95)).current;
-  const heartScale = useRef(new Animated.Value(1)).current;
-  const shimmerAnim = useRef(new Animated.Value(0)).current;
-  const rotateAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    // Entry animation
-    Animated.parallel([
-      Animated.timing(fadeAnim, {
-        toValue: 1,
-        duration: 700,
-        delay: index * 100,
-        useNativeDriver: true,
-      }),
-      Animated.spring(slideAnim, {
-        toValue: 0,
-        tension: 40,
-        friction: 8,
-        delay: index * 100,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        tension: 60,
-        friction: 7,
-        delay: index * 100,
-        useNativeDriver: true,
-      }),
-    ]).start();
-
-    // Shimmer effect for featured cards
-    if (featured) {
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(shimmerAnim, {
-            toValue: 1,
-            duration: 2000,
-            useNativeDriver: true,
-          }),
-          Animated.timing(shimmerAnim, {
-            toValue: 0,
-            duration: 2000,
-            useNativeDriver: true,
-          }),
-        ])
-      ).start();
-    }
-  }, []);
-
-  const handleSave = () => {
-    Animated.sequence([
-      Animated.spring(heartScale, {
-        toValue: 1.5,
-        tension: 100,
-        friction: 3,
-        useNativeDriver: true,
-      }),
-      Animated.spring(heartScale, {
-        toValue: 1,
-        tension: 50,
-        friction: 5,
-        useNativeDriver: true,
-      }),
-    ]).start();
-
-    // Rotation effect
-    Animated.timing(rotateAnim, {
-      toValue: 1,
-      duration: 600,
-      useNativeDriver: true,
-    }).start(() => rotateAnim.setValue(0));
-
-    onToggleSave();
-  };
-
-  const shimmerTranslate = shimmerAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-100, 100],
-  });
-
-  const cardRotate = rotateAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
-
-  return (
-    <Animated.View
-      style={[
-        styles.propertyCard,
-        {
-          width: CARD_WIDTH,
-          opacity: fadeAnim,
-          transform: [
-            { translateY: slideAnim },
-            { scale: scaleAnim },
-          ],
-        },
-      ]}
-    >
-      <TouchableOpacity activeOpacity={0.95} onPress={onQuickView}>
-        <View style={styles.imageContainer}>
-          <Image source={{ uri: image }} style={styles.propertyImage} resizeMode="cover" />
-
-          {/* Animated gradient overlay */}
-          <View style={styles.imageGradient} />
-
-          {/* Shimmer effect for featured */}
-          {featured && (
-            <Animated.View
-              style={[
-                styles.shimmerOverlay,
-                {
-                  transform: [{ translateX: shimmerTranslate }],
-                }
-              ]}
-            />
-          )}
-
-          {featured && (
-            <View style={styles.featuredBadge}>
-              <Sparkles size={14} color="#FFF" />
-              <Text style={styles.featuredText}>Featured</Text>
-            </View>
-          )}
-
-          {imageCount > 1 && (
-            <View style={styles.imageCountBadge}>
-              <Camera size={12} color="#FFF" />
-              <Text style={styles.imageCountText}>{imageCount}</Text>
-            </View>
-          )}
-
-          <Animated.View style={{ transform: [{ scale: heartScale }, { rotate: cardRotate }] }}>
-            <TouchableOpacity style={styles.saveButton} onPress={handleSave}>
-              <Heart
-                size={20}
-                color={saved ? "#EF4444" : "#6B7280"}
-                fill={saved ? "#EF4444" : "transparent"}
-              />
-            </TouchableOpacity>
-          </Animated.View>
-        </View>
-
-        <View style={styles.cardContent}>
-          <View style={styles.cardHeader}>
-            <View style={styles.priceContainer}>
-              <Text style={styles.priceText}>{price}</Text>
-              <View style={styles.trendingBadge}>
-                <TrendingUp size={12} color="#10B981" />
-              </View>
-            </View>
-            <TouchableOpacity onPress={onQuickView} style={styles.quickViewButton}>
-              <Text style={styles.quickViewText}>View</Text>
-              <ArrowLeft size={14} color="#2D6A4F" style={{ transform: [{ rotate: '180deg' }] }} />
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.titleText} numberOfLines={2}>{title}</Text>
-
-          <View style={styles.locationRow}>
-            <MapPin size={14} color="#6B7280" />
-            <Text style={styles.locationText} numberOfLines={1}>{location}</Text>
-          </View>
-
-          <View style={styles.specsRow}>
-            <View style={styles.specItem}>
-              <Bed size={16} color="#6B7280" />
-              <Text style={styles.specText}>{beds}</Text>
-            </View>
-            <View style={styles.specDivider} />
-            <View style={styles.specItem}>
-              <Bath size={16} color="#6B7280" />
-              <Text style={styles.specText}>{baths}</Text>
-            </View>
-            <View style={styles.specDivider} />
-            <View style={styles.specItem}>
-              <Maximize2 size={16} color="#6B7280" />
-              <Text style={styles.specText}>{sqft}</Text>
-            </View>
-          </View>
-
-          <Text style={styles.highlightsText} numberOfLines={2}>{highlights}</Text>
-        </View>
-      </TouchableOpacity>
-    </Animated.View>
-  );
-};
 
 const FilterChip = ({ label, onToggle, isActive, index }) => {
   const slideAnim = useRef(new Animated.Value(-50)).current;
@@ -782,22 +577,14 @@ export default function SearchResultsScreen({ navigation, onPropertyClick, onBac
             </View>
           ) : (
             displayProperties.map((property, index) => (
-              <PropertyResultCard
+              <PropertyCard
                 key={property.id ?? index}
-                index={index}
-                image={getImageUrl(property.image) || getImageUrl(property.imageUrl) || 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800'}
-                price={property.price ? `₹${Number(property.price).toLocaleString('en-IN')}` : property.price || 'N/A'}
-                title={property.title || 'Property'}
-                location={[property.address, property.city, property.state].filter(Boolean).join(', ') || property.location || ''}
-                beds={property.bedrooms ?? property.beds ?? '—'}
-                baths={property.bathrooms ?? property.baths ?? '—'}
-                sqft={property.area || property.sqft || '—'}
-                highlights={property.description || property.highlights || ''}
-                imageCount={property.imageCount ?? 1}
-                featured={property.featured ?? false}
-                saved={isFavorited(property.id ?? index)}
-                onToggleSave={() => toggleSave(property.id ?? index)}
-                onQuickView={() => onPropertyClick && onPropertyClick(property)}
+                property={property}
+                style={{ width: CARD_WIDTH }}
+                imageHeight={isSmallScreen ? 180 : 200}
+                isFavorited={isFavorited(property.id ?? index)}
+                onToggleFavorite={() => toggleSave(property.id ?? index)}
+                onPress={() => onPropertyClick && onPropertyClick(property)}
               />
             ))
           )}

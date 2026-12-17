@@ -31,6 +31,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
 import { useFavorites } from '../../../context/FavoritesContext';
+import PropertyCard from '../../property/components/PropertyCard';
 
 const { width } = Dimensions.get('window');
 
@@ -294,104 +295,26 @@ const FavoritesScreen = ({ onBack, navigation, onPropertyClick }) => {
           filteredProperties.map((property, index) => (
             <Animated.View
               key={property.id}
-              style={[
-                styles.card,
-                {
-                  opacity: fadeAnims[index] ?? 1,
-                  transform: [{ translateY: slideAnims[index] ?? 0 }],
-                },
-              ]}
+              style={{
+                marginBottom: 16,
+                opacity: fadeAnims[index] ?? 1,
+                transform: [{ translateY: slideAnims[index] ?? 0 }],
+              }}
             >
-              <TouchableOpacity
-                activeOpacity={0.9}
-                onPress={() => handlePropertyPress(property)}
+              <PropertyCard
+                property={property}
+                isFavorited
+                imageHeight={190}
+                heartScale={heartScales[index] ?? 1}
+                onPress={handlePropertyPress}
+                onToggleFavorite={(id) => handleHeartPress(index, id)}
               >
-                {/* Property Image */}
-                <View style={styles.imageContainer}>
-                  <Image
-                    source={{ uri: getImageUrl(property.image) || DEFAULT_PROPERTY_IMAGE }}
-                    style={styles.propertyImage}
-                  />
-
-                  {/* Tag */}
-                  {property.tag && (
-                    <View
-                      style={[
-                        styles.tag,
-                        { backgroundColor: getTagColor(property.tag) },
-                      ]}
-                    >
-                      <Text style={styles.tagText}>{property.tag}</Text>
-                    </View>
-                  )}
-
-                  {/* Bottom Gradient Overlay */}
-                  <View style={styles.imageGradient} />
-                </View>
-
-                {/* Property Details */}
-                <View style={styles.cardContent}>
-                  {/* Title and Location */}
-                  <View style={styles.titleContainer}>
-                    <Text style={styles.propertyTitle} numberOfLines={1}>
-                      {property.title}
-                    </Text>
-                    <View style={styles.locationRow}>
-                      <MapPin color="#6B7280" size={16} />
-                      <Text style={styles.locationText} numberOfLines={1}>
-                        {property.location}
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Price */}
-                  <Text style={styles.price}>
-                    {typeof property.price === 'number'
-                      ? `₹${property.price.toLocaleString('en-IN')}`
-                      : property.price}
+                {property.createdAt && (
+                  <Text style={styles.savedDate}>
+                    Added on {new Date(property.createdAt).toLocaleDateString()}
                   </Text>
-
-                  {/* Property Stats */}
-                  <View style={styles.statsContainer}>
-                    <View style={styles.stat}>
-                      <Bed color="#6B7280" size={16} />
-                      <Text style={styles.statText}>{property.beds || 0} Beds</Text>
-                    </View>
-                    <View style={styles.stat}>
-                      <Bath color="#6B7280" size={16} />
-                      <Text style={styles.statText}>{property.baths || 0} Baths</Text>
-                    </View>
-                    <View style={styles.stat}>
-                      <Maximize color="#6B7280" size={16} />
-                      <Text style={styles.statText}>
-                        {property.area ? property.area.toLocaleString() : 0} sqft
-                      </Text>
-                    </View>
-                  </View>
-
-                  {/* Saved Date */}
-                  {property.createdAt && (
-                    <View style={styles.savedDateContainer}>
-                      <Text style={styles.savedDate}>
-                        Added on {new Date(property.createdAt).toLocaleDateString()}
-                      </Text>
-                    </View>
-                  )}
-                </View>
-              </TouchableOpacity>
-
-              {/* Favorite Button */}
-              <TouchableOpacity
-                style={styles.heartButton}
-                onPress={() => handleHeartPress(index, property.id)}
-                activeOpacity={0.8}
-              >
-                <Animated.View
-                  style={{ transform: [{ scale: heartScales[index] ?? 1 }] }}
-                >
-                  <Heart color="#EF4444" size={20} fill="#EF4444" />
-                </Animated.View>
-              </TouchableOpacity>
+                )}
+              </PropertyCard>
             </Animated.View>
           ))
         )}

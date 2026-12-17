@@ -27,155 +27,18 @@ import {
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
 import { useFavorites } from '../../../context/FavoritesContext';
+import PropertyCard from '../components/PropertyCard';
 
-const formatPrice = (price, listingType) => {
-  if (price === null || price === undefined || price === '') return 'Price on request';
-  const raw = String(price).trim();
-  if (!raw) return 'Price on request';
-
-  let formatted = raw;
-  if (!raw.startsWith('₹') && !raw.startsWith('$')) {
-    const numeric = Number(raw.replace(/,/g, ''));
-    formatted = Number.isFinite(numeric)
-      ? `₹${numeric.toLocaleString('en-IN')}`
-      : raw;
-  }
-
-  if (listingType === 'rent' && !/\/mo/i.test(formatted)) {
-    return `${formatted} / month`;
-  }
-  return formatted;
-};
-
-const formatListingType = (property) => {
-  const raw = property.listing_type || property.listingType || property.purpose || property.type;
-  if (!raw) return 'For Sale';
-  const normalized = String(raw).toLowerCase();
-  if (normalized === 'rent') return 'For Rent';
-  if (normalized === 'sale') return 'For Sale';
-  return String(raw);
-};
-
-const formatArea = (property) => {
-  if (property.area) return String(property.area);
-  const sqft = property.area_sqft ?? property.sqft;
-  if (sqft === null || sqft === undefined || sqft === '') return 'N/A';
-  const numeric = Number(String(sqft).replace(/,/g, ''));
-  return Number.isFinite(numeric) ? `${numeric.toLocaleString('en-IN')} sq ft` : `${sqft} sq ft`;
-};
-
-const PropertyListCard = ({ property, isFavorited, onPress, onToggleFavorite }) => {
-  const [imgError, setImgError] = useState(false);
-
-  const rawImage = property.image || property.imageUrl || property.images?.[0];
-  const resolvedImage = !imgError
-    ? getImageUrl(rawImage) || DEFAULT_PROPERTY_IMAGE
-    : DEFAULT_PROPERTY_IMAGE;
-
-  useEffect(() => {
-    setImgError(false);
-  }, [rawImage]);
-
-  const title = property.title || property.name || 'Untitled Property';
-  const location =
-    [property.address, property.city, property.state].filter(Boolean).join(', ') ||
-    property.location ||
-    'Location not specified';
-  const beds = property.bedrooms ?? property.beds ?? 0;
-  const baths = property.bathrooms ?? property.baths ?? 0;
-  const areaLabel = formatArea(property);
-  const priceLabel = formatPrice(
-    property.price,
-    property.listing_type || property.listingType || property.purpose
-  );
-  const typeLabel = formatListingType(property);
-  const isSoldOrRented = property.status === 'sold' || property.status === 'rented';
-
-  return (
-    <View style={styles.card}>
-      <TouchableOpacity activeOpacity={0.9} onPress={() => onPress(property)}>
-        {/* Large Airbnb-style Thumbnail */}
-        <View style={[styles.imageContainer, isSoldOrRented && styles.imageDimmed]}>
-          <Image
-            source={{ uri: resolvedImage }}
-            style={styles.thumbnail}
-            resizeMode="cover"
-            onError={() => setImgError(true)}
-          />
-
-          <View style={styles.typeBadge}>
-            <Text style={styles.typeBadgeText}>{typeLabel}</Text>
-          </View>
-
-          {isSoldOrRented && (
-            <View
-              style={[
-                styles.statusBadge,
-                { backgroundColor: property.status === 'sold' ? '#EF4444' : '#3B82F6' },
-              ]}
-            >
-              <Text style={styles.statusBadgeText}>
-                {property.status === 'sold' ? 'Sold' : 'Rented'}
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* Property Details */}
-        <View style={styles.cardBody}>
-          <Text style={styles.propertyTitle} numberOfLines={1}>
-            {title}
-          </Text>
-
-          <View style={styles.locationRow}>
-            <MapPin color="#6B7280" size={14} strokeWidth={2} />
-            <Text style={styles.locationText} numberOfLines={1}>
-              {location}
-            </Text>
-          </View>
-
-          <View style={styles.specsRow}>
-            <View style={styles.specItem}>
-              <Bed color="#6B7280" size={15} strokeWidth={2} />
-              <Text style={styles.specText}>
-                {beds} {Number(beds) === 1 ? 'Bed' : 'Beds'}
-              </Text>
-            </View>
-            <View style={styles.specDot} />
-            <View style={styles.specItem}>
-              <Bath color="#6B7280" size={15} strokeWidth={2} />
-              <Text style={styles.specText}>
-                {baths} {Number(baths) === 1 ? 'Bath' : 'Baths'}
-              </Text>
-            </View>
-            <View style={styles.specDot} />
-            <View style={styles.specItem}>
-              <Maximize color="#6B7280" size={15} strokeWidth={2} />
-              <Text style={styles.specText}>{areaLabel}</Text>
-            </View>
-          </View>
-
-          <Text style={styles.priceText}>{priceLabel}</Text>
-        </View>
-      </TouchableOpacity>
-
-      {/* Favorite Button (sibling so heart taps never trigger card navigation) */}
-      <TouchableOpacity
-        style={styles.favoriteButton}
-        onPress={() => onToggleFavorite(property.id)}
-        activeOpacity={0.85}
-        accessibilityLabel={isFavorited ? 'Remove from favorites' : 'Save to favorites'}
-      >
-        <Heart
-          color={isFavorited ? '#EF4444' : '#374151'}
-          size={19}
-          strokeWidth={2}
-          fill={isFavorited ? '#EF4444' : 'none'}
-        />
-      </TouchableOpacity>
-    </View>
-  );
-};
+const PropertyListCard = ({ property, isFavorited, onPress, onToggleFavorite }) => (
+  <PropertyCard
+    property={property}
+    isFavorited={isFavorited}
+    onPress={onPress}
+    onToggleFavorite={onToggleFavorite}
+    style={styles.cardSpacing}
+    imageHeight={200}
+  />
+);
 
 export default function AllPropertiesScreen({ navigation, onBack, onPropertyClick }) {
   const insets = useSafeAreaInsets();
@@ -345,6 +208,7 @@ export default function AllPropertiesScreen({ navigation, onBack, onPropertyClic
 }
 
 const styles = StyleSheet.create({
+  cardSpacing: { marginBottom: 16 },
   container: {
     flex: 1,
     backgroundColor: '#F9FAFB',
