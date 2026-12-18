@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { toNumericPrice, formatNotificationAmount, EMIRATE_LABELS } = require('../utils/uaePropertyUtils');
 
 // Create Inquiry
 exports.createInquiry = async (req, res) => {
@@ -13,7 +14,9 @@ exports.createInquiry = async (req, res) => {
 
         // Get property and check if it was uploaded by an agent on behalf of a builder
         const [propertyData] = await pool.query(
-            `SELECT p.id, p.title, p.price, p.uploaded_by as builder_owned_id, pr.agent_id 
+            `SELECT p.id, p.title, p.price, p.currency_code, p.listing_type, p.rental_period,
+                    p.emirate, p.community, p.building_name,
+                    p.uploaded_by as builder_owned_id, pr.agent_id 
              FROM properties p 
              LEFT JOIN property_requests pr ON p.id = pr.property_id 
              WHERE p.id = ?
@@ -105,14 +108,13 @@ exports.createInquiry = async (req, res) => {
                     );
                     const buyerName = buyerRows?.[0]?.name || 'A buyer';
                     const rawOfferAmount = req.body.offer_amount ?? prop.price;
-                    const numericOffer =
-                        rawOfferAmount !== null && rawOfferAmount !== undefined && rawOfferAmount !== ''
-                            ? Number(rawOfferAmount)
-                            : null;
-                    const formattedOffer =
-                        Number.isFinite(numericOffer) && numericOffer > 0
-                            ? `₹${numericOffer.toLocaleString('en-IN')}`
-                            : null;
+                    const numericOffer = toNumericPrice(rawOfferAmount);
+                    const formattedOffer = formatNotificationAmount(
+                        numericOffer,
+                        prop.currency_code,
+                        prop.listing_type,
+                        prop.rental_period
+                    );
 
                     await pool.query(
                         `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
@@ -136,7 +138,10 @@ exports.createInquiry = async (req, res) => {
             success: true,
             message: 'Inquiry created successfully',
             inquiry_id: inquiryId,
-            chat_id: chatId
+            chat_id: chatId,
+            offer_amount: toNumericPrice(req.body.offer_amount ?? prop.price),
+            currency_code: prop.currency_code || 'AED',
+            rental_period: prop.rental_period || null
         });
 
     } catch (error) {
@@ -161,7 +166,13 @@ exports.getBuilderInquiries = async (req, res) => {
         i.updated_at,
         p.title as property_title,
         p.city as property_city,
+        p.emirate as property_emirate,
+        p.community as property_community,
+        p.building_name as property_building_name,
         p.price as property_price,
+        p.currency_code as currency_code,
+        p.listing_type as listing_type,
+        p.rental_period as rental_period,
         JSON_ARRAYAGG(pi.image_url) as property_images,
         u.id as user_id,
         u.name as user_name,
@@ -224,6 +235,11 @@ exports.getBuilderInquiries = async (req, res) => {
 
             return {
                 ...inquiry,
+                property_price: toNumericPrice(inquiry.property_price),
+                currency_code: inquiry.currency_code || 'AED',
+                property_emirate_label: inquiry.property_emirate
+                    ? EMIRATE_LABELS[inquiry.property_emirate] || inquiry.property_emirate
+                    : null,
                 property_images: images
             };
         });
@@ -255,7 +271,13 @@ exports.getUserInquiries = async (req, res) => {
         i.updated_at,
         p.title as property_title,
         p.city as property_city,
+        p.emirate as property_emirate,
+        p.community as property_community,
+        p.building_name as property_building_name,
         p.price as property_price,
+        p.currency_code as currency_code,
+        p.listing_type as listing_type,
+        p.rental_period as rental_period,
         JSON_ARRAYAGG(pi.image_url) as property_images,
         b.id as builder_id,
         b.name as builder_name,
@@ -276,6 +298,11 @@ exports.getUserInquiries = async (req, res) => {
         // Parse JSON aggregated images
         const formattedInquiries = inquiries.map(inquiry => ({
             ...inquiry,
+            property_price: toNumericPrice(inquiry.property_price),
+            currency_code: inquiry.currency_code || 'AED',
+            property_emirate_label: inquiry.property_emirate
+                ? EMIRATE_LABELS[inquiry.property_emirate] || inquiry.property_emirate
+                : null,
             property_images: inquiry.property_images ? JSON.parse(inquiry.property_images).filter(img => img !== null) : []
         }));
 

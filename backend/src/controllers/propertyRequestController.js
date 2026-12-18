@@ -1,4 +1,5 @@
 const pool = require("../config/db");
+const { toNumericPrice, EMIRATE_LABELS } = require("../utils/uaePropertyUtils");
 
 // List requests for a builder (default: pending)
 exports.listBuilderRequests = async (req, res) => {
@@ -25,10 +26,21 @@ exports.listBuilderRequests = async (req, res) => {
         p.id as property_id,
         p.title as property_title,
         p.address as property_address,
+        p.emirate as property_emirate,
+        p.community as property_community,
+        p.building_name as property_building_name,
         p.city as property_city,
         p.state as property_state,
         p.price as property_price,
+        p.currency_code as currency_code,
         p.listing_type as listing_type,
+        p.rental_period as rental_period,
+        p.built_up_area_sqft as built_up_area_sqft,
+        p.plot_area_sqft as plot_area_sqft,
+        p.is_studio as is_studio,
+        p.bedrooms as bedrooms,
+        p.completion_status as completion_status,
+        p.ownership_type as ownership_type,
         p.description as property_description,
         p.status as property_status,
         (
@@ -54,9 +66,22 @@ exports.listBuilderRequests = async (req, res) => {
       [builderId, status]
     );
 
+    const formattedRequests = (rows || []).map((r) => ({
+      ...r,
+      property_price: toNumericPrice(r.property_price),
+      currency_code: r.currency_code || "AED",
+      emirate: r.property_emirate || null,
+      emirate_label: r.property_emirate
+        ? EMIRATE_LABELS[r.property_emirate] || r.property_emirate
+        : null,
+      community: r.property_community || null,
+      building_name: r.property_building_name || null,
+      is_studio: r.is_studio === null || r.is_studio === undefined ? null : Boolean(r.is_studio),
+    }));
+
     res.json({
       success: true,
-      requests: rows || []
+      requests: formattedRequests
     });
   } catch (error) {
     console.error("List builder requests error:", error);
@@ -90,15 +115,36 @@ exports.getBuilderRequestById = async (req, res) => {
         p.title as title,
         p.description as description,
         p.price as price,
+        p.currency_code as currency_code,
         p.listing_type as listing_type,
+        p.rental_period as rental_period,
+        p.security_deposit_aed as security_deposit_aed,
+        p.number_of_cheques as number_of_cheques,
+        p.agency_fee_aed as agency_fee_aed,
         p.property_type_id as property_type_id,
+        pt.name as property_type_name,
         p.address as address,
+        p.emirate as emirate,
+        p.community as community,
+        p.building_name as building_name,
+        p.makani_number as makani_number,
         p.city as city,
         p.state as state,
         p.pincode as pincode,
         p.area_sqft as area_sqft,
+        p.built_up_area_sqft as built_up_area_sqft,
+        p.plot_area_sqft as plot_area_sqft,
         p.bedrooms as bedrooms,
+        p.is_studio as is_studio,
+        p.maids_room as maids_room,
         p.bathrooms as bathrooms,
+        p.completion_status as completion_status,
+        p.handover_date as handover_date,
+        p.payment_plan as payment_plan,
+        p.ownership_type as ownership_type,
+        p.rera_permit_number as rera_permit_number,
+        p.service_charge_aed_per_sqft_year as service_charge_aed_per_sqft_year,
+        p.commercial_subtype as commercial_subtype,
         p.status as property_status,
         p.is_verified as is_verified,
         p.created_at as property_created_at,
@@ -107,6 +153,7 @@ exports.getBuilderRequestById = async (req, res) => {
       FROM property_requests pr
       JOIN users a ON pr.agent_id = a.id
       JOIN properties p ON pr.property_id = p.id
+      LEFT JOIN property_types pt ON p.property_type_id = pt.id
       LEFT JOIN property_images pi ON p.id = pi.property_id
       WHERE pr.id = ? AND pr.builder_id = ?
       GROUP BY
@@ -125,15 +172,36 @@ exports.getBuilderRequestById = async (req, res) => {
         p.title,
         p.description,
         p.price,
+        p.currency_code,
         p.listing_type,
+        p.rental_period,
+        p.security_deposit_aed,
+        p.number_of_cheques,
+        p.agency_fee_aed,
         p.property_type_id,
+        pt.name,
         p.address,
+        p.emirate,
+        p.community,
+        p.building_name,
+        p.makani_number,
         p.city,
         p.state,
         p.pincode,
         p.area_sqft,
+        p.built_up_area_sqft,
+        p.plot_area_sqft,
         p.bedrooms,
+        p.is_studio,
+        p.maids_room,
         p.bathrooms,
+        p.completion_status,
+        p.handover_date,
+        p.payment_plan,
+        p.ownership_type,
+        p.rera_permit_number,
+        p.service_charge_aed_per_sqft_year,
+        p.commercial_subtype,
         p.status,
         p.is_verified,
         p.created_at,
@@ -147,6 +215,14 @@ exports.getBuilderRequestById = async (req, res) => {
     }
 
     const row = rows[0];
+    const [viewRows] = await pool.query(
+      `SELECT pvo.id, pvo.slug, pvo.label
+       FROM property_view_mappings pvm
+       JOIN property_view_options pvo ON pvo.id = pvm.view_option_id AND pvo.is_active = 1
+       WHERE pvm.property_id = ?
+       ORDER BY pvo.id ASC`,
+      [row.property_id]
+    );
 
     // Safely parse images aggregate – MySQL may return JSON string, array, or a single value
     let images = [];
@@ -188,16 +264,40 @@ exports.getBuilderRequestById = async (req, res) => {
           id: row.property_id,
           title: row.title,
           description: row.description,
-          price: row.price,
+          price: toNumericPrice(row.price),
+          currency_code: row.currency_code || "AED",
           listing_type: row.listing_type,
+          rental_period: row.rental_period || null,
+          security_deposit_aed: toNumericPrice(row.security_deposit_aed),
+          number_of_cheques: row.number_of_cheques ?? null,
+          agency_fee_aed: toNumericPrice(row.agency_fee_aed),
           property_type_id: row.property_type_id,
+          property_type: row.property_type_name || null,
           address: row.address,
+          emirate: row.emirate || null,
+          emirate_label: row.emirate ? EMIRATE_LABELS[row.emirate] || row.emirate : null,
+          community: row.community || null,
+          building_name: row.building_name || null,
+          makani_number: row.makani_number || null,
           city: row.city,
           state: row.state,
           pincode: row.pincode,
           area_sqft: row.area_sqft,
+          built_up_area_sqft: row.built_up_area_sqft ?? null,
+          plot_area_sqft: row.plot_area_sqft ?? null,
           bedrooms: row.bedrooms,
+          is_studio: row.is_studio === null || row.is_studio === undefined ? null : Boolean(row.is_studio),
+          maids_room: row.maids_room === null || row.maids_room === undefined ? null : Boolean(row.maids_room),
           bathrooms: row.bathrooms,
+          completion_status: row.completion_status || null,
+          handover_date: row.handover_date || null,
+          payment_plan: row.payment_plan || null,
+          ownership_type: row.ownership_type || null,
+          rera_permit_number: row.rera_permit_number || null,
+          service_charge_aed_per_sqft_year: toNumericPrice(row.service_charge_aed_per_sqft_year),
+          commercial_subtype: row.commercial_subtype || null,
+          views: viewRows || [],
+          view_ids: (viewRows || []).map(v => v.id),
           status: row.property_status,
           is_verified: !!row.is_verified,
           created_at: row.property_created_at,

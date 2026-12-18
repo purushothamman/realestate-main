@@ -1,10 +1,39 @@
 const pool = require("../config/db");
 const fs = require("fs");
 const path = require("path");
+const {
+    VALID_CURRENCIES,
+    VALID_LISTING_TYPES,
+    VALID_RENTAL_PERIODS,
+    VALID_EMIRATES,
+    EMIRATE_LABELS,
+    VALID_COMPLETION_STATUSES,
+    VALID_OWNERSHIP_TYPES,
+    VALID_COMMERCIAL_SUBTYPES,
+    normalizeEmirate,
+    normalizeCurrency,
+    parseOptionalBoolean,
+    toNumericPrice,
+    dedupeFeatures,
+    validateFeaturesForProperty,
+    parseAndValidatePropertyFields,
+    resolveAndValidateViewIds,
+    parseViewsJson,
+} = require("../utils/uaePropertyUtils");
+
+const VIEWS_SUBQUERY = `(
+    SELECT JSON_ARRAYAGG(JSON_OBJECT('id', pvo.id, 'slug', pvo.slug, 'label', pvo.label))
+    FROM property_view_mappings pvm
+    JOIN property_view_options pvo ON pvo.id = pvm.view_option_id AND pvo.is_active = 1
+    WHERE pvm.property_id = p.id
+) AS views_json`;
 
 // create property
 exports.createProperty = async (req, res) => {
+    const connection = await pool.getConnection();
     try {
+        await connection.beginTransaction();
+
         const {
             title,
             description,
@@ -19,54 +48,118 @@ exports.createProperty = async (req, res) => {
             pincode,
             latitude,
             longitude,
+            features,
         } = req.body;
+
+        if (!title || !String(title).trim()) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'title is required' });
+        }
 
         const effectiveListingType = String(listing_type || purpose || '').trim().toLowerCase();
         if (!VALID_LISTING_TYPES.includes(effectiveListingType)) {
+            await connection.rollback();
             return res.status(400).json({ error: "listing_type must be 'sale' or 'rent'" });
+        }
+
+        const numericPrice = toNumericPrice(price);
+        if (numericPrice === null || numericPrice < 0) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'Valid non-negative numeric price is required' });
         }
 
         const resolvedTypeId = Number(property_type_id || property_type);
         if (!Number.isInteger(resolvedTypeId) || resolvedTypeId <= 0) {
+            await connection.rollback();
             return res.status(400).json({ error: 'Valid property_type_id is required' });
         }
 
-        const parsedSpecs = parseAndValidatePropertySpecs(req.body);
+        await ensureDefaultPropertyTypes(connection);
+        const [typeCheck] = await connection.query(
+            'SELECT id, name, category FROM property_types WHERE id = ?',
+            [resolvedTypeId]
+        );
+        if (!typeCheck || typeCheck.length === 0) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'Invalid property_type_id' });
+        }
+        const propertyTypeName = typeCheck[0].name;
+
+        const parsedSpecs = parseAndValidatePropertyFields(req.body, {
+            isUpdate: false,
+            propertyTypeName,
+            listingType: effectiveListingType,
+        });
         if (parsedSpecs.error) {
+            await connection.rollback();
             return res.status(400).json({ error: parsedSpecs.error });
         }
         const s = parsedSpecs.values;
 
-        await ensureDefaultPropertyTypes(pool);
-        const [typeCheck] = await pool.query('SELECT id FROM property_types WHERE id = ?', [resolvedTypeId]);
-        if (!typeCheck || typeCheck.length === 0) {
-            return res.status(400).json({ error: 'Invalid property_type_id' });
+        const featureCheck = validateFeaturesForProperty(
+            features,
+            propertyTypeName,
+            s.commercial_subtype
+        );
+        if (featureCheck.error) {
+            await connection.rollback();
+            return res.status(400).json({ error: featureCheck.error });
+        }
+
+        const viewCheck = await resolveAndValidateViewIds(connection, req.body);
+        if (viewCheck.error) {
+            await connection.rollback();
+            return res.status(400).json({ error: viewCheck.error });
+        }
+
+        const effectiveCity =
+            (city && String(city).trim()) ||
+            (s.emirate ? EMIRATE_LABELS[s.emirate] || s.emirate : '') ||
+            '';
+        const effectiveState =
+            (state && String(state).trim()) ||
+            (s.currency_code === 'AED' ? 'UAE' : '');
+
+        if (s.currency_code !== 'AED' && (!effectiveCity || !effectiveState)) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'city and state are required for non-UAE listings' });
         }
 
         const ownerType = req.user.role;
         const ownerId = req.user.id;
 
-        const [result] = await pool.query(
+        const [result] = await connection.query(
             `INSERT INTO properties
-            (title, description, price, listing_type, property_type_id,
+            (title, description, price, currency_code, listing_type, rental_period,
+             security_deposit_aed, number_of_cheques, agency_fee_aed, property_type_id,
              area_sqft, carpet_area_sqft, built_up_area_sqft, plot_area_sqft,
-             bedrooms, bathrooms, balconies, furnishing_status, year_built,
+             bedrooms, is_studio, maids_room, bathrooms, balconies, furnishing_status, year_built,
              floor_number, total_floors, parking_spaces, facing,
-             possession_status, commercial_subtype,
-             address, city, state, pincode, latitude, longitude,
+             possession_status, completion_status, handover_date, payment_plan,
+             ownership_type, rera_permit_number, trakheesi_qr_url, service_charge_aed_per_sqft_year,
+             commercial_subtype,
+             address, emirate, community, building_name, makani_number,
+             city, state, pincode, latitude, longitude,
              uploaded_by_role, uploaded_by, is_verified, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, 'active')`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, 'active')`,
             [
-                title,
-                description,
-                price,
+                String(title).trim(),
+                description ? String(description).trim() : '',
+                numericPrice,
+                s.currency_code || 'AED',
                 effectiveListingType,
+                s.rental_period,
+                s.security_deposit_aed,
+                s.number_of_cheques,
+                s.agency_fee_aed,
                 resolvedTypeId,
                 s.area_sqft,
                 s.carpet_area_sqft,
                 s.built_up_area_sqft,
                 s.plot_area_sqft,
                 s.bedrooms,
+                s.is_studio,
+                s.maids_room,
                 s.bathrooms,
                 s.balconies,
                 s.furnishing_status,
@@ -76,10 +169,21 @@ exports.createProperty = async (req, res) => {
                 s.parking_spaces,
                 s.facing,
                 s.possession_status,
+                s.completion_status,
+                s.handover_date,
+                s.payment_plan,
+                s.ownership_type,
+                s.rera_permit_number,
+                s.trakheesi_qr_url,
+                s.service_charge_aed_per_sqft_year,
                 s.commercial_subtype,
-                address,
-                city,
-                state,
+                address ? String(address).trim() : '',
+                s.emirate,
+                s.community,
+                s.building_name,
+                s.makani_number,
+                effectiveCity,
+                effectiveState,
                 pincode || null,
                 latitude ?? null,
                 longitude ?? null,
@@ -88,13 +192,46 @@ exports.createProperty = async (req, res) => {
             ]
         );
 
+        const propertyId = result.insertId;
+
+        if (featureCheck.present && featureCheck.features.length > 0) {
+            for (const feature of featureCheck.features) {
+                await connection.query(
+                    `INSERT INTO property_features (property_id, feature_name, feature_value)
+                     VALUES (?, ?, ?)
+                     ON DUPLICATE KEY UPDATE feature_value = VALUES(feature_value)`,
+                    [propertyId, feature.name, feature.value]
+                );
+            }
+        }
+
+        if (viewCheck.present && viewCheck.viewIds.length > 0) {
+            const viewRows = viewCheck.viewIds.map((vid) => [propertyId, vid]);
+            await connection.query(
+                `INSERT IGNORE INTO property_view_mappings (property_id, view_option_id) VALUES ?`,
+                [viewRows]
+            );
+        }
+
+        await connection.commit();
+
         res.status(201).json({
+            success: true,
             message: "Property created. Pending verification",
-            property_id: result.insertId
+            property_id: propertyId,
+            currency_code: s.currency_code || 'AED',
+            price: numericPrice,
+            rental_period: s.rental_period,
+            emirate: s.emirate,
+            community: s.community,
+            view_ids: viewCheck.viewIds,
         });
 
     } catch (err) {
+        await connection.rollback();
         res.status(500).json({ error: err.message });
+    } finally {
+        connection.release();
     }
 };
 
@@ -119,149 +256,6 @@ const DEFAULT_PROPERTY_TYPES = [
     [3, 'Plot', 'land'],
     [4, 'Commercial', 'commercial'],
 ];
-
-const VALID_LISTING_TYPES = ['sale', 'rent'];
-const VALID_FURNISHING_STATUSES = [
-    'unfurnished',
-    'semi_furnished',
-    'furnished',
-    'bare_shell',
-    'warm_shell',
-];
-const VALID_POSSESSION_STATUSES = ['ready_to_move', 'under_construction'];
-
-function parseOptionalNumber(raw, fieldName, { integer = true, min = 0, max = null, zeroAsNull = false } = {}) {
-    if (raw === undefined) {
-        return { present: false, value: undefined };
-    }
-    if (raw === null || raw === '') {
-        return { present: true, value: null };
-    }
-    const cleaned = typeof raw === 'string' ? raw.replace(/,/g, '').trim() : raw;
-    if (cleaned === '') {
-        return { present: true, value: null };
-    }
-    const num = Number(cleaned);
-    if (!Number.isFinite(num)) {
-        return { error: `Invalid numeric value for ${fieldName}` };
-    }
-    if (integer && !Number.isInteger(num)) {
-        return { error: `${fieldName} must be an integer` };
-    }
-    const normalized = integer ? num : Math.round(num);
-    if (zeroAsNull && normalized === 0) {
-        return { present: true, value: null };
-    }
-    if (min !== null && normalized < min) {
-        return { error: `${fieldName} must be at least ${min}` };
-    }
-    if (max !== null && normalized > max) {
-        return { error: `${fieldName} must be at most ${max}` };
-    }
-    return { present: true, value: normalized };
-}
-
-function parseOptionalEnum(raw, fieldName, allowed) {
-    if (raw === undefined) {
-        return { present: false, value: undefined };
-    }
-    if (raw === null || raw === '') {
-        return { present: true, value: null };
-    }
-    const val = String(raw).trim().toLowerCase();
-    if (!val) {
-        return { present: true, value: null };
-    }
-    if (!allowed.includes(val)) {
-        return { error: `Invalid ${fieldName}. Allowed values: ${allowed.join(', ')}` };
-    }
-    return { present: true, value: val };
-}
-
-function parseOptionalString(raw, fieldName, maxLen = 30) {
-    if (raw === undefined) {
-        return { present: false, value: undefined };
-    }
-    if (raw === null) {
-        return { present: true, value: null };
-    }
-    const val = String(raw).trim();
-    if (!val) {
-        return { present: true, value: null };
-    }
-    if (val.length > maxLen) {
-        return { error: `${fieldName} must not exceed ${maxLen} characters` };
-    }
-    return { present: true, value: val };
-}
-
-function parseAndValidatePropertySpecs(body = {}) {
-    const maxYear = new Date().getFullYear();
-    const checks = {
-        area_sqft: parseOptionalNumber(body.area_sqft, 'area_sqft', { integer: false, min: 0, zeroAsNull: true }),
-        carpet_area_sqft: parseOptionalNumber(body.carpet_area_sqft, 'carpet_area_sqft', { integer: false, min: 0, zeroAsNull: true }),
-        built_up_area_sqft: parseOptionalNumber(body.built_up_area_sqft, 'built_up_area_sqft', { integer: false, min: 0, zeroAsNull: true }),
-        plot_area_sqft: parseOptionalNumber(body.plot_area_sqft, 'plot_area_sqft', { integer: false, min: 0, zeroAsNull: true }),
-        bedrooms: parseOptionalNumber(body.bedrooms, 'bedrooms', { integer: true, min: 0, max: 50 }),
-        bathrooms: parseOptionalNumber(body.bathrooms, 'bathrooms', { integer: true, min: 0, max: 50 }),
-        balconies: parseOptionalNumber(body.balconies, 'balconies', { integer: true, min: 0, max: 50 }),
-        furnishing_status: parseOptionalEnum(body.furnishing_status, 'furnishing_status', VALID_FURNISHING_STATUSES),
-        year_built: parseOptionalNumber(
-            body.year_built !== undefined ? body.year_built : body.built_year,
-            'year_built',
-            { integer: true, min: 1800, max: maxYear }
-        ),
-        floor_number: parseOptionalNumber(body.floor_number, 'floor_number', { integer: true, min: -10, max: 300 }),
-        total_floors: parseOptionalNumber(body.total_floors, 'total_floors', { integer: true, min: 0, max: 300 }),
-        parking_spaces: parseOptionalNumber(body.parking_spaces, 'parking_spaces', { integer: true, min: 0, max: 100 }),
-        facing: parseOptionalString(body.facing, 'facing', 30),
-        possession_status: parseOptionalEnum(body.possession_status, 'possession_status', VALID_POSSESSION_STATUSES),
-        commercial_subtype: parseOptionalString(body.commercial_subtype, 'commercial_subtype', 30),
-    };
-
-    for (const result of Object.values(checks)) {
-        if (result.error) {
-            return { error: result.error };
-        }
-    }
-
-    if (
-        checks.floor_number.value !== null &&
-        checks.floor_number.value !== undefined &&
-        checks.total_floors.value !== null &&
-        checks.total_floors.value !== undefined &&
-        checks.total_floors.value > 0 &&
-        checks.floor_number.value > checks.total_floors.value
-    ) {
-        return { error: 'floor_number cannot be greater than total_floors' };
-    }
-
-    const values = {};
-    const presentFields = {};
-    for (const [key, info] of Object.entries(checks)) {
-        values[key] = info.present ? info.value : null;
-        if (info.present) {
-            presentFields[key] = info.value;
-        }
-    }
-
-    return { values, presentFields };
-}
-
-function dedupeFeatures(features = []) {
-    if (!Array.isArray(features)) return [];
-    const map = new Map();
-    for (const f of features) {
-        if (!f || !f.name) continue;
-        const cleanName = String(f.name).trim();
-        if (!cleanName) continue;
-        map.set(cleanName.toLowerCase(), {
-            name: cleanName,
-            value: f.value !== undefined && f.value !== null ? String(f.value) : null,
-        });
-    }
-    return Array.from(map.values());
-}
 
 function buildOwnerPayload(row) {
     const ownerId = row.lister_id ?? row.uploaded_by ?? null;
@@ -289,7 +283,27 @@ function buildOwnerPayload(row) {
 function formatPropertyTypeAndSpecs(row) {
     const typeName = row.property_type_name || null;
     const category = row.property_category || null;
+    const views = parseViewsJson(row.views_json);
+    const currencyCode = row.currency_code || 'AED';
     return {
+        price: toNumericPrice(row.price),
+        currency_code: currencyCode,
+        currencyCode: currencyCode,
+        rental_period: row.rental_period ?? null,
+        rentalPeriod: row.rental_period ?? null,
+        security_deposit_aed: toNumericPrice(row.security_deposit_aed),
+        securityDepositAed: toNumericPrice(row.security_deposit_aed),
+        number_of_cheques: row.number_of_cheques ?? null,
+        numberOfCheques: row.number_of_cheques ?? null,
+        agency_fee_aed: toNumericPrice(row.agency_fee_aed),
+        agencyFeeAed: toNumericPrice(row.agency_fee_aed),
+        emirate: row.emirate ?? null,
+        emirateLabel: row.emirate ? EMIRATE_LABELS[row.emirate] || row.emirate : null,
+        community: row.community ?? null,
+        building_name: row.building_name ?? null,
+        buildingName: row.building_name ?? null,
+        makani_number: row.makani_number ?? null,
+        makaniNumber: row.makani_number ?? null,
         property_type_id: row.property_type_id ?? null,
         propertyType: typeName ? typeName.toLowerCase() : null,
         property_type: typeName,
@@ -303,9 +317,14 @@ function formatPropertyTypeAndSpecs(row) {
         carpetAreaSqft: row.carpet_area_sqft ?? null,
         built_up_area_sqft: row.built_up_area_sqft ?? null,
         builtUpAreaSqft: row.built_up_area_sqft ?? null,
+        bua_sqft: row.built_up_area_sqft ?? null,
         plot_area_sqft: row.plot_area_sqft ?? null,
         plotAreaSqft: row.plot_area_sqft ?? null,
         bedrooms: row.bedrooms ?? null,
+        is_studio: row.is_studio === null || row.is_studio === undefined ? null : Boolean(row.is_studio),
+        isStudio: row.is_studio === null || row.is_studio === undefined ? null : Boolean(row.is_studio),
+        maids_room: row.maids_room === null || row.maids_room === undefined ? null : Boolean(row.maids_room),
+        maidsRoom: row.maids_room === null || row.maids_room === undefined ? null : Boolean(row.maids_room),
         bathrooms: row.bathrooms ?? null,
         balconies: row.balconies ?? null,
         furnishing_status: row.furnishing_status ?? null,
@@ -322,8 +341,24 @@ function formatPropertyTypeAndSpecs(row) {
         facing: row.facing ?? null,
         possession_status: row.possession_status ?? null,
         possessionStatus: row.possession_status ?? null,
+        completion_status: row.completion_status ?? null,
+        completionStatus: row.completion_status ?? null,
+        handover_date: row.handover_date ?? null,
+        handoverDate: row.handover_date ?? null,
+        payment_plan: row.payment_plan ?? null,
+        paymentPlan: row.payment_plan ?? null,
+        ownership_type: row.ownership_type ?? null,
+        ownershipType: row.ownership_type ?? null,
+        rera_permit_number: row.rera_permit_number ?? null,
+        reraPermitNumber: row.rera_permit_number ?? null,
+        trakheesi_qr_url: row.trakheesi_qr_url ?? null,
+        trakheesiQrUrl: row.trakheesi_qr_url ?? null,
+        service_charge_aed_per_sqft_year: toNumericPrice(row.service_charge_aed_per_sqft_year),
+        serviceChargeAedPerSqftYear: toNumericPrice(row.service_charge_aed_per_sqft_year),
         commercial_subtype: row.commercial_subtype ?? null,
         commercialSubtype: row.commercial_subtype ?? null,
+        views,
+        view_ids: views.map((v) => Number(v.id)),
     };
 }
 
@@ -364,6 +399,30 @@ exports.getPropertyTypes = async (req, res) => {
     }
 };
 
+// GET /api/properties/views — Active UAE Property View options (separate from user analytics table `property_views`)
+exports.getPropertyViewOptions = async (req, res) => {
+    try {
+        const [rows] = await pool.query(
+            `SELECT id, slug, label, is_active
+             FROM property_view_options
+             WHERE is_active = 1
+             ORDER BY id ASC`
+        );
+        res.json({
+            success: true,
+            views: rows,
+            viewOptions: rows,
+        });
+    } catch (err) {
+        console.error("getPropertyViewOptions error:", err);
+        res.status(500).json({
+            success: false,
+            message: "Failed to fetch property view options",
+            error: err.message,
+        });
+    }
+};
+
 // Add Property (with transaction for multi-table insertion)
 exports.addProperty = async (req, res) => {
     const connection = await pool.getConnection();
@@ -384,20 +443,17 @@ exports.addProperty = async (req, res) => {
             pincode,
             latitude,
             longitude,
-            area_sqft,
-            bedrooms,
-            bathrooms,
             images = [],
             features = [],
             documents = {}
         } = req.body;
 
-        // Validation
-        if (!title || !description || !price || !listing_type || !property_type_id || !address || !city || !state) {
+        // Basic required fields (city/state are auto-filled from emirate for UAE listings)
+        if (!title || !description || price === undefined || price === null || price === '' || !listing_type || !property_type_id || !address) {
             await connection.rollback();
             return res.status(400).json({
                 success: false,
-                message: 'Missing required fields: title, description, price, listing_type, property_type_id, address, city, state'
+                message: 'Missing required fields: title, description, price, listing_type, property_type_id, address'
             });
         }
 
@@ -410,8 +466,8 @@ exports.addProperty = async (req, res) => {
             });
         }
 
-        const parsedPrice = Number(typeof price === 'string' ? price.replace(/,/g, '') : price);
-        if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+        const parsedPrice = toNumericPrice(price);
+        if (parsedPrice === null || parsedPrice < 0) {
             await connection.rollback();
             return res.status(400).json({
                 success: false,
@@ -428,7 +484,26 @@ exports.addProperty = async (req, res) => {
             });
         }
 
-        const parsedSpecs = parseAndValidatePropertySpecs(req.body);
+        // Ensure default property_types exist and resolve authoritative type name BEFORE spec/feature validation
+        await ensureDefaultPropertyTypes(connection);
+        const [typeRows] = await connection.query(
+            'SELECT id, name, category FROM property_types WHERE id = ?',
+            [parsedTypeId]
+        );
+        if (!typeRows || typeRows.length === 0) {
+            await connection.rollback();
+            return res.status(400).json({
+                success: false,
+                message: 'Selected property type does not exist'
+            });
+        }
+        const propertyTypeName = typeRows[0].name;
+
+        const parsedSpecs = parseAndValidatePropertyFields(req.body, {
+            isUpdate: false,
+            propertyTypeName,
+            listingType: normalizedListingType,
+        });
         if (parsedSpecs.error) {
             await connection.rollback();
             return res.status(400).json({
@@ -437,6 +512,45 @@ exports.addProperty = async (req, res) => {
             });
         }
         const specs = parsedSpecs.values;
+
+        const featureCheck = validateFeaturesForProperty(
+            features,
+            propertyTypeName,
+            specs.commercial_subtype
+        );
+        if (featureCheck.error) {
+            await connection.rollback();
+            return res.status(400).json({
+                success: false,
+                message: featureCheck.error
+            });
+        }
+
+        const viewCheck = await resolveAndValidateViewIds(connection, req.body);
+        if (viewCheck.error) {
+            await connection.rollback();
+            return res.status(400).json({
+                success: false,
+                message: viewCheck.error
+            });
+        }
+
+        const effectiveCurrency = specs.currency_code || 'AED';
+        const effectiveCity =
+            (city && String(city).trim()) ||
+            (specs.emirate ? EMIRATE_LABELS[specs.emirate] || specs.emirate : '') ||
+            '';
+        const effectiveState =
+            (state && String(state).trim()) ||
+            (effectiveCurrency === 'AED' ? 'UAE' : '');
+
+        if (effectiveCurrency !== 'AED' && (!effectiveCity || !effectiveState)) {
+            await connection.rollback();
+            return res.status(400).json({
+                success: false,
+                message: 'Missing required fields: city and state are required for non-UAE listings'
+            });
+        }
 
         // Get authenticated user
         const uploaded_by = req.user?.id;
@@ -522,39 +636,38 @@ exports.addProperty = async (req, res) => {
             }
         }
 
-        // Ensure default property_types exist so foreign key constraint succeeds on fresh DBs
-        await ensureDefaultPropertyTypes(connection);
-
-        const [typeRows] = await connection.query(
-            'SELECT id FROM property_types WHERE id = ?',
-            [parsedTypeId]
-        );
-        if (!typeRows || typeRows.length === 0) {
-            await connection.rollback();
-            return res.status(400).json({
-                success: false,
-                message: 'Selected property type does not exist'
-            });
-        }
-
-        // 1. Insert into properties table (area_sqft kept independent of carpet/built-up/plot area)
+        // 1. Insert into properties table (BUA in built_up_area_sqft, Plot Area in plot_area_sqft; area_sqft independent)
         const [propertyResult] = await connection.query(
             `INSERT INTO properties 
-       (title, description, price, listing_type, property_type_id, address, city, state, pincode,
-        latitude, longitude, area_sqft, carpet_area_sqft, built_up_area_sqft, plot_area_sqft,
-        bedrooms, bathrooms, balconies, furnishing_status, year_built,
-        floor_number, total_floors, parking_spaces, facing, possession_status, commercial_subtype,
-        uploaded_by, uploaded_by_role, is_verified, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?)`,
+       (title, description, price, currency_code, listing_type, rental_period,
+        security_deposit_aed, number_of_cheques, agency_fee_aed,
+        property_type_id, address, emirate, community, building_name, makani_number,
+        city, state, pincode, latitude, longitude,
+        area_sqft, carpet_area_sqft, built_up_area_sqft, plot_area_sqft,
+        bedrooms, is_studio, maids_room, bathrooms, balconies, furnishing_status, year_built,
+        floor_number, total_floors, parking_spaces, facing,
+        possession_status, completion_status, handover_date, payment_plan,
+        ownership_type, rera_permit_number, trakheesi_qr_url, service_charge_aed_per_sqft_year,
+        commercial_subtype, uploaded_by, uploaded_by_role, is_verified, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, ?)`,
             [
-                title,
-                description,
+                String(title).trim(),
+                String(description).trim(),
                 parsedPrice,
+                effectiveCurrency,
                 normalizedListingType,
+                specs.rental_period,
+                specs.security_deposit_aed,
+                specs.number_of_cheques,
+                specs.agency_fee_aed,
                 parsedTypeId,
-                address,
-                city,
-                state,
+                String(address).trim(),
+                specs.emirate,
+                specs.community,
+                specs.building_name,
+                specs.makani_number,
+                effectiveCity,
+                effectiveState,
                 pincode || null,
                 latitude ?? null,
                 longitude ?? null,
@@ -563,6 +676,8 @@ exports.addProperty = async (req, res) => {
                 specs.built_up_area_sqft,
                 specs.plot_area_sqft,
                 specs.bedrooms,
+                specs.is_studio,
+                specs.maids_room,
                 specs.bathrooms,
                 specs.balconies,
                 specs.furnishing_status,
@@ -572,6 +687,13 @@ exports.addProperty = async (req, res) => {
                 specs.parking_spaces,
                 specs.facing,
                 specs.possession_status,
+                specs.completion_status,
+                specs.handover_date,
+                specs.payment_plan,
+                specs.ownership_type,
+                specs.rera_permit_number,
+                specs.trakheesi_qr_url,
+                specs.service_charge_aed_per_sqft_year,
                 specs.commercial_subtype,
                 propertyOwnerId,
                 propertyOwnerRole,
@@ -692,10 +814,9 @@ exports.addProperty = async (req, res) => {
             }
         }
 
-        // 3. Insert property features (deduplicated by feature_name)
-        const uniqueFeatures = dedupeFeatures(features);
-        if (uniqueFeatures.length > 0) {
-            for (const feature of uniqueFeatures) {
+        // 3. Insert validated property features (deduplicated by feature_name)
+        if (featureCheck.present && featureCheck.features.length > 0) {
+            for (const feature of featureCheck.features) {
                 await connection.query(
                     `INSERT INTO property_features (property_id, feature_name, feature_value)
                      VALUES (?, ?, ?)
@@ -703,6 +824,15 @@ exports.addProperty = async (req, res) => {
                     [property_id, feature.name, feature.value]
                 );
             }
+        }
+
+        // 3b. Insert selected UAE property view mappings (deduplicated)
+        if (viewCheck.present && viewCheck.viewIds.length > 0) {
+            const viewRows = viewCheck.viewIds.map((vid) => [property_id, vid]);
+            await connection.query(
+                `INSERT IGNORE INTO property_view_mappings (property_id, view_option_id) VALUES ?`,
+                [viewRows]
+            );
         }
 
         // 4. Insert property documents
@@ -733,10 +863,16 @@ exports.addProperty = async (req, res) => {
             request_id,
             data: {
                 id: property_id,
-                title,
-                price,
-                city,
-                state,
+                title: String(title).trim(),
+                price: parsedPrice,
+                currency_code: effectiveCurrency,
+                rental_period: specs.rental_period,
+                emirate: specs.emirate,
+                community: specs.community,
+                building_name: specs.building_name,
+                city: effectiveCity,
+                state: effectiveState,
+                view_ids: viewCheck.viewIds,
                 status: propertyStatus,
                 is_verified: false
             }
@@ -779,6 +915,7 @@ exports.getMyProperties = async (req, res) => {
                 p.*,
                 pt.name AS property_type_name,
                 pt.category AS property_category,
+                ${VIEWS_SUBQUERY},
                 pi.image_url,
                 pi.is_primary
             FROM properties p
@@ -798,6 +935,7 @@ exports.getMyProperties = async (req, res) => {
                 p.*,
                 pt.name AS property_type_name,
                 pt.category AS property_category,
+                ${VIEWS_SUBQUERY},
                 pi.image_url,
                 pi.is_primary
             FROM properties p
@@ -883,22 +1021,54 @@ exports.getAllProperties = async (req, res) => {
             offset = 0,
             purpose,
             listing_type,
+            rental_period,
             property_type,
             property_type_id,
             category,
             minPrice,
             maxPrice,
+            currency_code,
+            currency,
+            emirate,
+            community,
             city,
             state,
+            is_studio,
             bedrooms,
+            minBedrooms,
             bathrooms,
+            maids_room,
             furnishing_status,
             possession_status,
+            completion_status,
+            ownership_type,
             commercial_subtype,
             minArea,
             maxArea,
+            minBua,
+            maxBua,
+            minPlotArea,
+            maxPlotArea,
             parking_spaces,
+            view_ids,
+            views,
+            sort,
+            sortBy,
         } = req.query;
+
+        const effectiveAreaExpr = `(CASE
+            WHEN LOWER(pt.name) = 'plot' THEN COALESCE(p.plot_area_sqft, CASE WHEN p.currency_code = 'INR' THEN p.area_sqft END)
+            WHEN p.currency_code = 'INR' THEN COALESCE(p.area_sqft, p.built_up_area_sqft)
+            ELSE p.built_up_area_sqft
+        END)`;
+        const effectiveBuaExpr = `(CASE
+            WHEN p.currency_code = 'INR' AND p.built_up_area_sqft IS NULL THEN p.area_sqft
+            ELSE p.built_up_area_sqft
+        END)`;
+        const effectivePlotExpr = `(CASE
+            WHEN p.currency_code = 'INR' AND p.plot_area_sqft IS NULL THEN p.area_sqft
+            ELSE p.plot_area_sqft
+        END)`;
 
         let query = `
             SELECT 
@@ -942,7 +1112,8 @@ exports.getAllProperties = async (req, res) => {
                     SELECT JSON_ARRAYAGG(JSON_OBJECT('name', pf.feature_name, 'value', pf.feature_value))
                     FROM property_features pf
                     WHERE pf.property_id = p.id
-                ) as features_json
+                ) as features_json,
+                ${VIEWS_SUBQUERY}
             FROM properties p
             LEFT JOIN property_types pt ON p.property_type_id = pt.id
             LEFT JOIN property_requests pr ON pr.property_id = p.id
@@ -955,9 +1126,59 @@ exports.getAllProperties = async (req, res) => {
         const params = [req.user?.id || 0];
 
         const effectiveListingType = listing_type || purpose;
-        if (effectiveListingType) {
+        if (effectiveListingType !== undefined && effectiveListingType !== '') {
+            const normLT = String(effectiveListingType).trim().toLowerCase();
+            if (!VALID_LISTING_TYPES.includes(normLT)) {
+                return res.status(400).json({ success: false, message: "Invalid listing_type filter. Allowed values: 'sale', 'rent'" });
+            }
             query += ` AND p.listing_type = ?`;
-            params.push(String(effectiveListingType).trim().toLowerCase());
+            params.push(normLT);
+        }
+
+        if (rental_period !== undefined && rental_period !== '') {
+            const normRP = String(rental_period).trim().toLowerCase();
+            if (!VALID_RENTAL_PERIODS.includes(normRP)) {
+                return res.status(400).json({ success: false, message: "Invalid rental_period filter. Allowed values: 'monthly', 'yearly'" });
+            }
+            query += ` AND p.rental_period = ?`;
+            params.push(normRP);
+        }
+
+        const rawCurrencyFilter = currency_code !== undefined ? currency_code : currency;
+        if (rawCurrencyFilter !== undefined && rawCurrencyFilter !== '') {
+            const normCur = normalizeCurrency(rawCurrencyFilter);
+            if (normCur.error) {
+                return res.status(400).json({ success: false, message: normCur.error });
+            }
+            query += ` AND p.currency_code = ?`;
+            params.push(normCur.value);
+        }
+
+        if (emirate !== undefined && emirate !== '') {
+            const rawEmirates = String(emirate)
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
+            const normalizedEmirates = [];
+            for (const rawE of rawEmirates) {
+                const emRes = normalizeEmirate(rawE);
+                if (emRes.error) {
+                    return res.status(400).json({ success: false, message: emRes.error });
+                }
+                if (emRes.value) normalizedEmirates.push(emRes.value);
+            }
+            if (normalizedEmirates.length === 1) {
+                query += ` AND p.emirate = ?`;
+                params.push(normalizedEmirates[0]);
+            } else if (normalizedEmirates.length > 1) {
+                query += ` AND p.emirate IN (${normalizedEmirates.map(() => '?').join(', ')})`;
+                params.push(...normalizedEmirates);
+            }
+        }
+
+        if (community !== undefined && community !== '') {
+            query += ` AND LOWER(p.community) LIKE LOWER(?)`;
+            params.push(`%${String(community).trim()}%`);
         }
 
         if (property_type_id !== undefined && property_type_id !== '') {
@@ -990,8 +1211,8 @@ exports.getAllProperties = async (req, res) => {
         }
 
         if (city) {
-            query += ` AND p.city = ?`;
-            params.push(city);
+            query += ` AND (p.city = ? OR LOWER(p.emirate) = LOWER(?))`;
+            params.push(city, city);
         }
 
         if (state) {
@@ -999,14 +1220,49 @@ exports.getAllProperties = async (req, res) => {
             params.push(state);
         }
 
+        if (is_studio !== undefined && is_studio !== '') {
+            const studioCheck = parseOptionalBoolean(is_studio, 'is_studio');
+            if (studioCheck.error) {
+                return res.status(400).json({ success: false, message: studioCheck.error });
+            }
+            if (studioCheck.value !== null) {
+                query += ` AND p.is_studio = ?`;
+                params.push(studioCheck.value);
+            }
+        }
+
         if (bedrooms !== undefined && bedrooms !== '') {
+            const bNum = Number(bedrooms);
+            if (!Number.isInteger(bNum) || bNum < 0) {
+                return res.status(400).json({ success: false, message: 'Invalid bedrooms filter' });
+            }
             query += ` AND p.bedrooms = ?`;
-            params.push(Number(bedrooms));
+            params.push(bNum);
+        }
+
+        if (minBedrooms !== undefined && minBedrooms !== '') {
+            const mbNum = Number(minBedrooms);
+            if (!Number.isInteger(mbNum) || mbNum < 0) {
+                return res.status(400).json({ success: false, message: 'Invalid minBedrooms filter' });
+            }
+            query += ` AND p.bedrooms >= ?`;
+            params.push(mbNum);
         }
 
         if (bathrooms !== undefined && bathrooms !== '') {
             query += ` AND p.bathrooms >= ?`;
             params.push(Number(bathrooms));
+        }
+
+        if (maids_room !== undefined && maids_room !== '') {
+            const maidsCheck = parseOptionalBoolean(maids_room, 'maids_room');
+            if (maidsCheck.error) {
+                return res.status(400).json({ success: false, message: maidsCheck.error });
+            }
+            if (maidsCheck.value !== null) {
+                query += ` AND p.maids_room = ?`;
+                params.push(maidsCheck.value);
+            }
         }
 
         if (furnishing_status) {
@@ -1019,18 +1275,60 @@ exports.getAllProperties = async (req, res) => {
             params.push(String(possession_status).trim().toLowerCase());
         }
 
-        if (commercial_subtype) {
-            query += ` AND LOWER(p.commercial_subtype) = LOWER(?)`;
-            params.push(String(commercial_subtype).trim());
+        if (completion_status !== undefined && completion_status !== '') {
+            const normCS = String(completion_status).trim().toLowerCase();
+            if (!VALID_COMPLETION_STATUSES.includes(normCS)) {
+                return res.status(400).json({ success: false, message: `Invalid completion_status filter. Allowed: ${VALID_COMPLETION_STATUSES.join(', ')}` });
+            }
+            query += ` AND p.completion_status = ?`;
+            params.push(normCS);
+        }
+
+        if (ownership_type !== undefined && ownership_type !== '') {
+            const normOT = String(ownership_type).trim().toLowerCase();
+            if (!VALID_OWNERSHIP_TYPES.includes(normOT)) {
+                return res.status(400).json({ success: false, message: `Invalid ownership_type filter. Allowed: ${VALID_OWNERSHIP_TYPES.join(', ')}` });
+            }
+            query += ` AND p.ownership_type = ?`;
+            params.push(normOT);
+        }
+
+        if (commercial_subtype !== undefined && commercial_subtype !== '') {
+            const normSub = String(commercial_subtype).trim().toLowerCase();
+            if (!VALID_COMMERCIAL_SUBTYPES.includes(normSub)) {
+                return res.status(400).json({ success: false, message: `Invalid commercial_subtype filter. Allowed: ${VALID_COMMERCIAL_SUBTYPES.join(', ')}` });
+            }
+            query += ` AND LOWER(p.commercial_subtype) = ?`;
+            params.push(normSub);
+        }
+
+        if (minBua !== undefined && minBua !== '') {
+            query += ` AND ${effectiveBuaExpr} >= ?`;
+            params.push(Number(minBua));
+        }
+
+        if (maxBua !== undefined && maxBua !== '') {
+            query += ` AND ${effectiveBuaExpr} <= ?`;
+            params.push(Number(maxBua));
+        }
+
+        if (minPlotArea !== undefined && minPlotArea !== '') {
+            query += ` AND ${effectivePlotExpr} >= ?`;
+            params.push(Number(minPlotArea));
+        }
+
+        if (maxPlotArea !== undefined && maxPlotArea !== '') {
+            query += ` AND ${effectivePlotExpr} <= ?`;
+            params.push(Number(maxPlotArea));
         }
 
         if (minArea !== undefined && minArea !== '') {
-            query += ` AND COALESCE(p.area_sqft, p.built_up_area_sqft, p.carpet_area_sqft, p.plot_area_sqft) >= ?`;
+            query += ` AND ${effectiveAreaExpr} >= ?`;
             params.push(Number(minArea));
         }
 
         if (maxArea !== undefined && maxArea !== '') {
-            query += ` AND COALESCE(p.area_sqft, p.built_up_area_sqft, p.carpet_area_sqft, p.plot_area_sqft) <= ?`;
+            query += ` AND ${effectiveAreaExpr} <= ?`;
             params.push(Number(maxArea));
         }
 
@@ -1039,8 +1337,51 @@ exports.getAllProperties = async (req, res) => {
             params.push(Number(parking_spaces));
         }
 
+        const rawViewsFilter = view_ids !== undefined ? view_ids : views;
+        if (rawViewsFilter !== undefined && rawViewsFilter !== '') {
+            const viewTokens = (Array.isArray(rawViewsFilter) ? rawViewsFilter : String(rawViewsFilter).split(','))
+                .map((v) => String(v).trim())
+                .filter(Boolean);
+            const numericIds = viewTokens.filter((t) => /^\d+$/.test(t)).map(Number);
+            const slugs = viewTokens.filter((t) => !/^\d+$/.test(t)).map((s) => s.toLowerCase());
+            const viewConds = [];
+            if (numericIds.length > 0) {
+                viewConds.push(`pvo.id IN (${numericIds.map(() => '?').join(', ')})`);
+                params.push(...numericIds);
+            }
+            if (slugs.length > 0) {
+                viewConds.push(`LOWER(pvo.slug) IN (${slugs.map(() => '?').join(', ')})`);
+                params.push(...slugs);
+            }
+            if (viewConds.length > 0) {
+                query += ` AND EXISTS (
+                    SELECT 1 FROM property_view_mappings pvm
+                    JOIN property_view_options pvo ON pvo.id = pvm.view_option_id AND pvo.is_active = 1
+                    WHERE pvm.property_id = p.id AND (${viewConds.join(' OR ')})
+                )`;
+            }
+        }
+
+        const rawSort = String(sort || sortBy || 'newest').trim().toLowerCase();
+        const SORT_SQL = {
+            newest: 'p.created_at DESC, p.id DESC',
+            oldest: 'p.created_at ASC, p.id ASC',
+            price_asc: 'p.price ASC, p.created_at DESC',
+            price_desc: 'p.price DESC, p.created_at DESC',
+            area_asc: `${effectiveAreaExpr} IS NULL, ${effectiveAreaExpr} ASC, p.created_at DESC`,
+            area_desc: `${effectiveAreaExpr} DESC, p.created_at DESC`,
+            bua_asc: `${effectiveBuaExpr} IS NULL, ${effectiveBuaExpr} ASC, p.created_at DESC`,
+            bua_desc: `${effectiveBuaExpr} DESC, p.created_at DESC`,
+        };
+        if (!SORT_SQL[rawSort]) {
+            return res.status(400).json({
+                success: false,
+                message: `Invalid sort option '${rawSort}'. Allowed: ${Object.keys(SORT_SQL).join(', ')}`,
+            });
+        }
+
         query += ` 
-            ORDER BY p.created_at DESC
+            ORDER BY ${SORT_SQL[rawSort]}
             LIMIT ? OFFSET ?
         `;
         params.push(parseInt(limit, 10) || 50, parseInt(offset, 10) || 0);
@@ -1168,7 +1509,9 @@ exports.getPropertyById = async (req, res) => {
             )
             FROM property_features
             WHERE property_id = p.id
-        ) as features
+        ) as features,
+
+        ${VIEWS_SUBQUERY}
 
     FROM properties p
     LEFT JOIN property_types pt ON p.property_type_id = pt.id
@@ -1286,6 +1629,7 @@ exports.searchProperties = async (req, res) => {
                 p.*,
                 pt.name as property_type_name,
                 pt.category as property_category,
+                ${VIEWS_SUBQUERY},
                 EXISTS(
                     SELECT 1 FROM favorites 
                     WHERE property_id = p.id AND user_id = ?
@@ -1296,13 +1640,16 @@ exports.searchProperties = async (req, res) => {
             AND (
                 p.title LIKE ? OR
                 p.description LIKE ? OR
+                p.community LIKE ? OR
+                p.building_name LIKE ? OR
+                p.emirate LIKE ? OR
                 p.city LIKE ? OR
                 p.state LIKE ? OR
                 p.address LIKE ?
             )
             ORDER BY p.created_at DESC
             LIMIT 50`,
-            [req.user?.id || 0, searchTerm, searchTerm, searchTerm, searchTerm, searchTerm]
+            [req.user?.id || 0, searchTerm, searchTerm, searchTerm, searchTerm, searchTerm, searchTerm, searchTerm, searchTerm]
         );
 
         const transformedProperties = properties.map(prop => ({
@@ -1404,6 +1751,7 @@ exports.searchByCity = async (req, res) => {
                 p.*,
                 pt.name as property_type_name,
                 pt.category as property_category,
+                ${VIEWS_SUBQUERY},
                 (
                     SELECT pi.image_url 
                     FROM property_images pi 
@@ -1422,10 +1770,11 @@ exports.searchByCity = async (req, res) => {
                 ) as image_count
              FROM properties p
              LEFT JOIN property_types pt ON p.property_type_id = pt.id
-             WHERE p.city = ? AND p.status IN ('active', 'sold', 'rented')
+             WHERE (p.city = ? OR LOWER(p.emirate) = LOWER(?) OR LOWER(p.community) = LOWER(?))
+               AND p.status IN ('active', 'sold', 'rented')
              ORDER BY p.created_at DESC
              LIMIT 50`,
-            [city.trim()]
+            [city.trim(), city.trim(), city.trim()]
         );
 
         const transformed = properties.map(p => {
@@ -1778,9 +2127,12 @@ exports.updateProperty = async (req, res) => {
         const userId = req.user?.id;
         const userRole = req.user?.role;
 
-        // Verify ownership
+        // Fetch full existing property + type name for partial update & cross-field validation
         const [propRows] = await connection.query(
-            `SELECT id, uploaded_by, uploaded_by_role FROM properties WHERE id = ?`,
+            `SELECT p.*, pt.name AS property_type_name
+             FROM properties p
+             LEFT JOIN property_types pt ON p.property_type_id = pt.id
+             WHERE p.id = ?`,
             [propertyId]
         );
         if (!propRows || propRows.length === 0) {
@@ -1824,10 +2176,64 @@ exports.updateProperty = async (req, res) => {
             images,
         } = req.body;
 
-        const parsedSpecs = parseAndValidatePropertySpecs(req.body);
+        let effectiveListingType = prop.listing_type;
+        if (listing_type !== undefined) {
+            const normalizedLT = String(listing_type).trim().toLowerCase();
+            if (!VALID_LISTING_TYPES.includes(normalizedLT)) {
+                await connection.rollback();
+                return res.status(400).json({ success: false, message: "Invalid listing_type. Allowed values: 'sale', 'rent'" });
+            }
+            effectiveListingType = normalizedLT;
+        }
+
+        let effectiveTypeId = prop.property_type_id;
+        let effectiveTypeName = prop.property_type_name || '';
+        if (property_type_id !== undefined) {
+            const parsedTypeId = Number(property_type_id);
+            if (!Number.isInteger(parsedTypeId) || parsedTypeId <= 0) {
+                await connection.rollback();
+                return res.status(400).json({ success: false, message: 'Invalid property_type_id' });
+            }
+            await ensureDefaultPropertyTypes(connection);
+            const [typeCheck] = await connection.query(
+                'SELECT id, name FROM property_types WHERE id = ?',
+                [parsedTypeId]
+            );
+            if (!typeCheck || typeCheck.length === 0) {
+                await connection.rollback();
+                return res.status(400).json({ success: false, message: 'Selected property type does not exist' });
+            }
+            effectiveTypeId = parsedTypeId;
+            effectiveTypeName = typeCheck[0].name;
+        }
+
+        const parsedSpecs = parseAndValidatePropertyFields(req.body, {
+            isUpdate: true,
+            propertyTypeName: effectiveTypeName,
+            listingType: effectiveListingType,
+            existingRow: prop,
+        });
         if (parsedSpecs.error) {
             await connection.rollback();
             return res.status(400).json({ success: false, message: parsedSpecs.error });
+        }
+
+        const effectiveCommercialSubtype =
+            parsedSpecs.effective?.commercial_subtype ?? prop.commercial_subtype;
+        const featureCheck = validateFeaturesForProperty(
+            features,
+            effectiveTypeName,
+            effectiveCommercialSubtype
+        );
+        if (featureCheck.error) {
+            await connection.rollback();
+            return res.status(400).json({ success: false, message: featureCheck.error });
+        }
+
+        const viewCheck = await resolveAndValidateViewIds(connection, req.body);
+        if (viewCheck.error) {
+            await connection.rollback();
+            return res.status(400).json({ success: false, message: viewCheck.error });
         }
 
         const setClauses = [];
@@ -1842,8 +2248,8 @@ exports.updateProperty = async (req, res) => {
             updateParams.push(description);
         }
         if (price !== undefined) {
-            const parsedPrice = Number(typeof price === 'string' ? price.replace(/,/g, '') : price);
-            if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+            const parsedPrice = toNumericPrice(price);
+            if (parsedPrice === null || parsedPrice < 0) {
                 await connection.rollback();
                 return res.status(400).json({ success: false, message: 'Invalid price value' });
             }
@@ -1851,28 +2257,12 @@ exports.updateProperty = async (req, res) => {
             updateParams.push(parsedPrice);
         }
         if (listing_type !== undefined) {
-            const normalizedLT = String(listing_type).trim().toLowerCase();
-            if (!VALID_LISTING_TYPES.includes(normalizedLT)) {
-                await connection.rollback();
-                return res.status(400).json({ success: false, message: "Invalid listing_type. Allowed values: 'sale', 'rent'" });
-            }
             setClauses.push('listing_type = ?');
-            updateParams.push(normalizedLT);
+            updateParams.push(effectiveListingType);
         }
         if (property_type_id !== undefined) {
-            const parsedTypeId = Number(property_type_id);
-            if (!Number.isInteger(parsedTypeId) || parsedTypeId <= 0) {
-                await connection.rollback();
-                return res.status(400).json({ success: false, message: 'Invalid property_type_id' });
-            }
-            await ensureDefaultPropertyTypes(connection);
-            const [typeCheck] = await connection.query('SELECT id FROM property_types WHERE id = ?', [parsedTypeId]);
-            if (!typeCheck || typeCheck.length === 0) {
-                await connection.rollback();
-                return res.status(400).json({ success: false, message: 'Selected property type does not exist' });
-            }
             setClauses.push('property_type_id = ?');
-            updateParams.push(parsedTypeId);
+            updateParams.push(effectiveTypeId);
         }
         if (address !== undefined) {
             setClauses.push('address = ?');
@@ -1881,6 +2271,9 @@ exports.updateProperty = async (req, res) => {
         if (city !== undefined) {
             setClauses.push('city = ?');
             updateParams.push(city);
+        } else if (parsedSpecs.presentFields.emirate) {
+            setClauses.push('city = ?');
+            updateParams.push(EMIRATE_LABELS[parsedSpecs.presentFields.emirate] || prop.city);
         }
         if (state !== undefined) {
             setClauses.push('state = ?');
@@ -1899,7 +2292,7 @@ exports.updateProperty = async (req, res) => {
             updateParams.push(longitude === '' ? null : longitude);
         }
 
-        // Apply only spec fields explicitly present in req.body (supports partial updates AND explicit null clearing)
+        // Apply only spec/UAE fields explicitly present in req.body (supports partial updates AND explicit null clearing)
         for (const [col, val] of Object.entries(parsedSpecs.presentFields)) {
             setClauses.push(`${col} = ?`);
             updateParams.push(val);
@@ -1913,15 +2306,26 @@ exports.updateProperty = async (req, res) => {
             );
         }
 
-        // Replace features if explicitly provided as an array (deduplicated)
-        if (Array.isArray(features)) {
+        // Replace validated features if explicitly provided as an array (deduplicated)
+        if (featureCheck.present) {
             await connection.query(`DELETE FROM property_features WHERE property_id = ?`, [propertyId]);
-            const uniqueFeatures = dedupeFeatures(features);
-            if (uniqueFeatures.length > 0) {
-                const featureRows = uniqueFeatures.map(f => [propertyId, f.name, f.value]);
+            if (featureCheck.features.length > 0) {
+                const featureRows = featureCheck.features.map(f => [propertyId, f.name, f.value]);
                 await connection.query(
                     `INSERT INTO property_features (property_id, feature_name, feature_value) VALUES ?`,
                     [featureRows]
+                );
+            }
+        }
+
+        // Replace property view mappings if explicitly provided (omitted preserves existing views)
+        if (viewCheck.present) {
+            await connection.query(`DELETE FROM property_view_mappings WHERE property_id = ?`, [propertyId]);
+            if (viewCheck.viewIds.length > 0) {
+                const viewRows = viewCheck.viewIds.map(vid => [propertyId, vid]);
+                await connection.query(
+                    `INSERT IGNORE INTO property_view_mappings (property_id, view_option_id) VALUES ?`,
+                    [viewRows]
                 );
             }
         }
@@ -2017,7 +2421,8 @@ exports.updateProperty = async (req, res) => {
             WHERE property_id = p.id AND user_id = ?
         ) as is_favorited,
         (SELECT JSON_ARRAYAGG(image_url) FROM property_images WHERE property_id = p.id ORDER BY is_primary DESC, sort_order ASC) as images,
-        (SELECT JSON_ARRAYAGG(JSON_OBJECT('name', feature_name, 'value', feature_value)) FROM property_features WHERE property_id = p.id) as features
+        (SELECT JSON_ARRAYAGG(JSON_OBJECT('name', feature_name, 'value', feature_value)) FROM property_features WHERE property_id = p.id) as features,
+        ${VIEWS_SUBQUERY}
     FROM properties p
     LEFT JOIN property_types pt ON p.property_type_id = pt.id
     LEFT JOIN property_requests pr ON pr.property_id = p.id
@@ -2106,6 +2511,7 @@ exports.getFavorites = async (req, res) => {
                 p.*,
                 pt.name as property_type_name,
                 pt.category as property_category,
+                ${VIEWS_SUBQUERY},
                 (
                     SELECT pi.image_url 
                     FROM property_images pi 
@@ -2238,6 +2644,7 @@ exports.getOwnerPublicProfile = async (req, res) => {
                     p.*,
                     pt.name AS property_type_name,
                     pt.category AS property_category,
+                    ${VIEWS_SUBQUERY},
                     EXISTS(
                         SELECT 1 FROM favorites f2
                         WHERE f2.property_id = p.id AND f2.user_id = ?
@@ -2267,6 +2674,7 @@ exports.getOwnerPublicProfile = async (req, res) => {
                     p.*,
                     pt.name AS property_type_name,
                     pt.category AS property_category,
+                    ${VIEWS_SUBQUERY},
                     EXISTS(
                         SELECT 1 FROM favorites f2
                         WHERE f2.property_id = p.id AND f2.user_id = ?

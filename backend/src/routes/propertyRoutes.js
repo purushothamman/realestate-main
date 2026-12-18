@@ -12,9 +12,12 @@ router.get("/test", (req, res) => {
     res.json({ message: "Property routes are working!" });
 });
 
-// ── Property Types, City Autocomplete & City-based Search (public) ──────────
+// ── Property Types, Views, City Autocomplete & City-based Search (public) ───
 // GET /properties/types → returns active property types (id, name, category)
 router.get("/types", property.getPropertyTypes);
+
+// GET /properties/views → returns active UAE property view options (id, slug, label)
+router.get("/views", property.getPropertyViewOptions);
 
 // GET /properties/cities?search=TEXT  → returns distinct city names matching the text
 router.get("/cities", property.getCities);

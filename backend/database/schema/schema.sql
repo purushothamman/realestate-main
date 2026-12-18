@@ -306,9 +306,18 @@ CREATE TABLE `properties` (
   `title` varchar(150) NOT NULL,
   `description` text NOT NULL,
   `price` decimal(12,2) NOT NULL,
+  `currency_code` char(3) NOT NULL DEFAULT 'AED',
   `listing_type` enum('sale','rent') NOT NULL,
+  `rental_period` enum('monthly','yearly') DEFAULT NULL,
+  `security_deposit_aed` decimal(12,2) DEFAULT NULL,
+  `number_of_cheques` smallint unsigned DEFAULT NULL,
+  `agency_fee_aed` decimal(12,2) DEFAULT NULL,
   `property_type_id` int NOT NULL,
   `address` text NOT NULL,
+  `emirate` enum('abu_dhabi','dubai','sharjah','ajman','umm_al_quwain','ras_al_khaimah','fujairah') DEFAULT NULL,
+  `community` varchar(150) DEFAULT NULL,
+  `building_name` varchar(150) DEFAULT NULL,
+  `makani_number` varchar(20) DEFAULT NULL,
   `city` varchar(100) NOT NULL,
   `state` varchar(100) NOT NULL,
   `pincode` varchar(10) DEFAULT NULL,
@@ -317,7 +326,7 @@ CREATE TABLE `properties` (
   `uploaded_by` int NOT NULL,
   `uploaded_by_role` enum('builder','agent') NOT NULL,
   `is_verified` tinyint(1) DEFAULT '0',
-  `status` enum('active','blocked','sold') DEFAULT 'active',
+  `status` enum('active','blocked','sold','rented') DEFAULT 'active',
   `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `area_sqft` int DEFAULT NULL,
@@ -325,6 +334,8 @@ CREATE TABLE `properties` (
   `built_up_area_sqft` int DEFAULT NULL,
   `plot_area_sqft` int DEFAULT NULL,
   `bedrooms` int DEFAULT NULL,
+  `is_studio` tinyint(1) DEFAULT NULL,
+  `maids_room` tinyint(1) DEFAULT NULL,
   `bathrooms` int DEFAULT NULL,
   `balconies` int DEFAULT NULL,
   `furnishing_status` enum('unfurnished','semi_furnished','furnished','bare_shell','warm_shell') DEFAULT NULL,
@@ -334,12 +345,23 @@ CREATE TABLE `properties` (
   `parking_spaces` int DEFAULT NULL,
   `facing` varchar(30) DEFAULT NULL,
   `possession_status` enum('ready_to_move','under_construction') DEFAULT NULL,
+  `completion_status` enum('ready','off_plan') DEFAULT NULL,
+  `handover_date` varchar(20) DEFAULT NULL,
+  `payment_plan` varchar(100) DEFAULT NULL,
+  `ownership_type` enum('freehold','leasehold') DEFAULT NULL,
+  `rera_permit_number` varchar(60) DEFAULT NULL,
+  `trakheesi_qr_url` varchar(500) DEFAULT NULL,
+  `service_charge_aed_per_sqft_year` decimal(12,2) DEFAULT NULL,
   `commercial_subtype` varchar(30) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `property_type_id` (`property_type_id`),
   KEY `uploaded_by` (`uploaded_by`),
   KEY `idx_prop_search` (`status`,`city`,`listing_type`,`property_type_id`,`price`),
   KEY `idx_prop_specs` (`property_type_id`,`bedrooms`,`furnishing_status`),
+  KEY `idx_prop_emirate_listing` (`emirate`,`listing_type`,`status`),
+  KEY `idx_prop_emirate_community_listing` (`emirate`,`community`,`listing_type`),
+  KEY `idx_prop_completion_ownership` (`completion_status`,`ownership_type`),
+  KEY `idx_prop_studio_bedrooms` (`property_type_id`,`is_studio`,`bedrooms`),
   CONSTRAINT `properties_ibfk_1` FOREIGN KEY (`property_type_id`) REFERENCES `property_types` (`id`),
   CONSTRAINT `properties_ibfk_2` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB AUTO_INCREMENT=47 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -450,6 +472,40 @@ CREATE TABLE `property_types` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `name` (`name`)
 ) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `property_view_options`
+--
+
+DROP TABLE IF EXISTS `property_view_options`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `property_view_options` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `slug` varchar(60) NOT NULL,
+  `label` varchar(100) NOT NULL,
+  `is_active` tinyint(1) NOT NULL DEFAULT '1',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_view_option_slug` (`slug`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Table structure for table `property_view_mappings`
+--
+
+DROP TABLE IF EXISTS `property_view_mappings`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `property_view_mappings` (
+  `property_id` int NOT NULL,
+  `view_option_id` int NOT NULL,
+  PRIMARY KEY (`property_id`,`view_option_id`),
+  KEY `idx_pvm_view_option` (`view_option_id`),
+  CONSTRAINT `fk_pvm_property` FOREIGN KEY (`property_id`) REFERENCES `properties` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_pvm_view_option` FOREIGN KEY (`view_option_id`) REFERENCES `property_view_options` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --

@@ -1,4 +1,5 @@
 const pool = require("../config/db");
+const { toNumericPrice, EMIRATE_LABELS } = require("../utils/uaePropertyUtils");
 
 // GET /api/notifications — list notifications for the current user (e.g. agent)
 exports.getNotifications = async (req, res) => {
@@ -14,6 +15,8 @@ exports.getNotifications = async (req, res) => {
                     buyer.id AS buyer_id, buyer.name AS buyer_name, buyer.email AS buyer_email,
                     buyer.phone AS buyer_phone, buyer.profile_image AS buyer_avatar,
                     p.id AS prop_id, p.title AS prop_title, p.price AS prop_price,
+                    p.currency_code AS prop_currency_code, p.rental_period AS prop_rental_period,
+                    p.emirate AS prop_emirate, p.community AS prop_community, p.building_name AS prop_building_name,
                     p.city AS prop_city, p.address AS prop_address, p.listing_type AS prop_listing_type,
                     (SELECT image_url FROM property_images pi WHERE pi.property_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) AS prop_image,
                     (SELECT c.id FROM chats c WHERE c.inquiry_id = i.id LIMIT 1) AS chat_id,
@@ -74,7 +77,13 @@ exports.getNotifications = async (req, res) => {
                     ? {
                         id: r.prop_id,
                         title: r.prop_title,
-                        price: r.prop_price,
+                        price: toNumericPrice(r.prop_price),
+                        currency_code: r.prop_currency_code || "AED",
+                        rental_period: r.prop_rental_period || null,
+                        emirate: r.prop_emirate || null,
+                        emirate_label: r.prop_emirate ? EMIRATE_LABELS[r.prop_emirate] || r.prop_emirate : null,
+                        community: r.prop_community || null,
+                        building_name: r.prop_building_name || null,
                         city: r.prop_city,
                         address: r.prop_address,
                         type: r.prop_listing_type,
@@ -199,6 +208,8 @@ exports.getNotificationDetail = async (req, res) => {
             const [chatRows] = await pool.query(
                 `SELECT c.user1_id, c.user2_id, c.property_id, c.inquiry_id,
                         p.id as prop_id, p.title as prop_title, p.price as prop_price,
+                        p.currency_code as prop_currency_code, p.rental_period as prop_rental_period,
+                        p.emirate as prop_emirate, p.community as prop_community, p.building_name as prop_building_name,
                         p.city as prop_city, p.address as prop_address,
                         (SELECT image_url FROM property_images pi WHERE pi.property_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) as prop_image
                  FROM chats c
@@ -231,7 +242,13 @@ exports.getNotificationDetail = async (req, res) => {
                     result.property = {
                         id: chat.prop_id,
                         title: chat.prop_title,
-                        price: chat.prop_price,
+                        price: toNumericPrice(chat.prop_price),
+                        currency_code: chat.prop_currency_code || "AED",
+                        rental_period: chat.prop_rental_period || null,
+                        emirate: chat.prop_emirate || null,
+                        emirate_label: chat.prop_emirate ? EMIRATE_LABELS[chat.prop_emirate] || chat.prop_emirate : null,
+                        community: chat.prop_community || null,
+                        building_name: chat.prop_building_name || null,
                         city: chat.prop_city,
                         address: chat.prop_address,
                         image: chat.prop_image || null,
@@ -246,6 +263,8 @@ exports.getNotificationDetail = async (req, res) => {
             const [inqRows] = await pool.query(
                 `SELECT i.builder_id, i.property_id, i.status,
                         p.id as prop_id, p.title as prop_title, p.price as prop_price,
+                        p.currency_code as prop_currency_code, p.rental_period as prop_rental_period,
+                        p.emirate as prop_emirate, p.community as prop_community, p.building_name as prop_building_name,
                         p.city as prop_city, p.address as prop_address,
                         (SELECT image_url FROM property_images pi WHERE pi.property_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) as prop_image
                  FROM inquiries i
@@ -276,7 +295,13 @@ exports.getNotificationDetail = async (req, res) => {
                     result.property = {
                         id: inq.prop_id,
                         title: inq.prop_title,
-                        price: inq.prop_price,
+                        price: toNumericPrice(inq.prop_price),
+                        currency_code: inq.prop_currency_code || "AED",
+                        rental_period: inq.prop_rental_period || null,
+                        emirate: inq.prop_emirate || null,
+                        emirate_label: inq.prop_emirate ? EMIRATE_LABELS[inq.prop_emirate] || inq.prop_emirate : null,
+                        community: inq.prop_community || null,
+                        building_name: inq.prop_building_name || null,
                         city: inq.prop_city,
                         address: inq.prop_address,
                         image: inq.prop_image || null,
@@ -299,9 +324,12 @@ exports.getNotificationDetail = async (req, res) => {
             const [inqRows] = await pool.query(
                 `SELECT i.user_id, i.property_id, i.status, i.initial_message,
                         p.id as prop_id, p.title as prop_title, p.price as prop_price,
+                        p.currency_code as prop_currency_code, p.rental_period as prop_rental_period,
+                        p.emirate as prop_emirate, p.community as prop_community, p.building_name as prop_building_name,
                         p.city as prop_city, p.address as prop_address, p.state as prop_state,
                         p.listing_type as prop_listing_type, p.bedrooms as prop_bedrooms,
                         p.bathrooms as prop_bathrooms, p.area_sqft as prop_area_sqft,
+                        p.built_up_area_sqft as prop_built_up_area_sqft, p.plot_area_sqft as prop_plot_area_sqft,
                         p.description as prop_description, p.status as prop_status,
                         (SELECT image_url FROM property_images pi WHERE pi.property_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) as prop_image,
                         u.id as buyer_id, u.name as buyer_name, u.email as buyer_email, u.phone as buyer_phone, u.profile_image as buyer_avatar,
@@ -319,10 +347,8 @@ exports.getNotificationDetail = async (req, res) => {
                 result.status = inq.status || 'pending';
                 result.initialMessage = inq.initial_message || notif.body;
                 result.chatId = inq.chat_id || null;
-                result.offerAmount =
-                    inq.prop_price !== null && inq.prop_price !== undefined
-                        ? Number(inq.prop_price)
-                        : null;
+                result.offerAmount = toNumericPrice(inq.prop_price);
+                result.currency_code = inq.prop_currency_code || "AED";
 
                 if (inq.buyer_id) {
                     result.sender = {
@@ -338,13 +364,21 @@ exports.getNotificationDetail = async (req, res) => {
                     result.property = {
                         id: inq.prop_id,
                         title: inq.prop_title,
-                        price: inq.prop_price,
+                        price: toNumericPrice(inq.prop_price),
+                        currency_code: inq.prop_currency_code || "AED",
+                        rental_period: inq.prop_rental_period || null,
+                        emirate: inq.prop_emirate || null,
+                        emirate_label: inq.prop_emirate ? EMIRATE_LABELS[inq.prop_emirate] || inq.prop_emirate : null,
+                        community: inq.prop_community || null,
+                        building_name: inq.prop_building_name || null,
                         city: inq.prop_city,
                         address: inq.prop_address,
                         state: inq.prop_state,
                         bedrooms: inq.prop_bedrooms,
                         bathrooms: inq.prop_bathrooms,
                         area_sqft: inq.prop_area_sqft,
+                        built_up_area_sqft: inq.prop_built_up_area_sqft ?? null,
+                        plot_area_sqft: inq.prop_plot_area_sqft ?? null,
                         description: inq.prop_description,
                         status: inq.prop_status,
                         type: inq.prop_listing_type,

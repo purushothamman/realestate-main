@@ -1,4 +1,5 @@
 const pool = require("../config/db")
+const { toNumericPrice, EMIRATE_LABELS } = require("../utils/uaePropertyUtils")
 
 exports.sendMessage = async (req, res) => {
     try {
@@ -105,14 +106,23 @@ exports.getMessages = async (req, res) => {
                 c.*,
                 p.title AS property_title,
                 p.price AS property_price,
+                p.currency_code AS property_currency_code,
+                p.rental_period AS property_rental_period,
                 p.address AS property_address,
+                p.emirate AS property_emirate,
+                p.community AS property_community,
+                p.building_name AS property_building_name,
+                p.makani_number AS property_makani_number,
                 p.city AS property_city,
                 p.state AS property_state,
                 p.pincode AS property_pincode,
                 p.listing_type AS property_listing_type,
                 p.bedrooms AS property_bedrooms,
+                p.is_studio AS property_is_studio,
                 p.bathrooms AS property_bathrooms,
                 p.area_sqft AS property_area_sqft,
+                p.built_up_area_sqft AS property_built_up_area_sqft,
+                p.plot_area_sqft AS property_plot_area_sqft,
                 p.description AS property_description,
                 p.status AS property_status,
                 (
@@ -144,10 +154,27 @@ exports.getMessages = async (req, res) => {
             LIMIT 1
         `, [currentUserId, chatId]);
 
+        const rawCtx = chatDetails[0] || {};
+        const chatContext = chatDetails[0]
+            ? {
+                ...rawCtx,
+                property_price: toNumericPrice(rawCtx.property_price),
+                currency_code: rawCtx.property_currency_code || 'AED',
+                property_currency_code: rawCtx.property_currency_code || 'AED',
+                rental_period: rawCtx.property_rental_period || null,
+                emirate: rawCtx.property_emirate || null,
+                property_emirate_label: rawCtx.property_emirate
+                    ? EMIRATE_LABELS[rawCtx.property_emirate] || rawCtx.property_emirate
+                    : null,
+                community: rawCtx.property_community || null,
+                building_name: rawCtx.property_building_name || null,
+            }
+            : {};
+
         res.json({
             success: true,
             messages: messages,
-            chatContext: chatDetails[0] || {}
+            chatContext
         });
     } catch (err) {
         console.error("Get messages error:", err);
@@ -164,6 +191,12 @@ exports.getAllChats = async (req, res) => {
         c.id AS chat_id,
         p.title AS property_title,
         p.price AS property_price,
+        p.currency_code AS currency_code,
+        p.listing_type AS listing_type,
+        p.rental_period AS rental_period,
+        p.emirate AS emirate,
+        p.community AS community,
+        p.building_name AS building_name,
         u.name AS other_user_name,
         u.profile_image AS other_user_image,
         m.message AS last_message,
@@ -194,7 +227,14 @@ exports.getAllChats = async (req, res) => {
       ORDER BY m.sent_at DESC
     `, [userId, userId, userId, userId]);
 
-        res.json(chats);
+        const normalizedChats = (chats || []).map(c => ({
+            ...c,
+            property_price: toNumericPrice(c.property_price),
+            currency_code: c.currency_code || 'AED',
+            emirate_label: c.emirate ? EMIRATE_LABELS[c.emirate] || c.emirate : null,
+        }));
+
+        res.json(normalizedChats);
 
     } catch (err) {
         console.error("Get chats error:", err);
