@@ -276,6 +276,25 @@ export function formatLocationLine(property) {
 }
 
 /**
+ * Resolves the primary area (in sq ft) strictly from the canonical database column:
+ *  - Plot: uses `plot_area_sqft` (falling back to legacy `area_sqft` only for existing pre-migration plots).
+ *  - Non-Plot (Apartment / Villa / Commercial): uses ONLY `area_sqft` (and its aliases `areaSqft` / `area` / `sqft`).
+ *    Never substitutes `carpet_area_sqft`, `built_up_area_sqft`, or `plot_area_sqft` when `area_sqft` is missing.
+ */
+export function getPrimaryAreaSqft(property) {
+  const { isPlot } = resolvePropertyTypeInfo(property);
+  if (isPlot) {
+    return (
+      parsePositiveNumber(property?.plot_area_sqft ?? property?.plotAreaSqft) ??
+      parsePositiveNumber(property?.area_sqft ?? property?.areaSqft ?? property?.area ?? property?.sqft)
+    );
+  }
+  return parsePositiveNumber(
+    property?.area_sqft ?? property?.areaSqft ?? property?.area ?? property?.sqft
+  );
+}
+
+/**
  * Returns compact horizontal spec items relevant to the property type.
  * Never includes bedrooms (already shown as BHK above) and never invents fake defaults.
  */
@@ -284,9 +303,7 @@ export function getPropertyCardSpecs(property) {
   const specs = [];
 
   if (isPlot) {
-    const plotArea =
-      parsePositiveNumber(property?.plot_area_sqft ?? property?.plotAreaSqft) ??
-      parsePositiveNumber(property?.area_sqft ?? property?.areaSqft ?? property?.area ?? property?.sqft);
+    const plotArea = getPrimaryAreaSqft(property);
     if (plotArea !== null) {
       specs.push({ key: 'area', icon: 'area', label: `${Math.round(plotArea).toLocaleString('en-IN')} sq ft` });
     }
@@ -313,10 +330,7 @@ export function getPropertyCardSpecs(property) {
         label: `${count} ${count === 1 ? 'Washroom' : 'Washrooms'}`,
       });
     }
-    const commArea =
-      parsePositiveNumber(property?.carpet_area_sqft ?? property?.carpetAreaSqft) ??
-      parsePositiveNumber(property?.built_up_area_sqft ?? property?.builtUpAreaSqft) ??
-      parsePositiveNumber(property?.area_sqft ?? property?.areaSqft ?? property?.area ?? property?.sqft);
+    const commArea = getPrimaryAreaSqft(property);
     if (commArea !== null) {
       specs.push({ key: 'area', icon: 'area', label: `${Math.round(commArea).toLocaleString('en-IN')} sq ft` });
     }
@@ -329,7 +343,7 @@ export function getPropertyCardSpecs(property) {
     return specs;
   }
 
-  // Residential (Apartment / Villa) — NO bedrooms; show bathrooms & area only if genuinely present
+  // Residential (Apartment / Villa) — NO bedrooms; show bathrooms & primary area_sqft only if genuinely present
   const baths = parsePositiveNumber(property?.bathrooms ?? property?.baths);
   if (baths !== null) {
     const count = Math.floor(baths);
@@ -340,13 +354,7 @@ export function getPropertyCardSpecs(property) {
     });
   }
 
-  const areaNum =
-    parsePositiveNumber(property?.area_sqft ?? property?.areaSqft) ??
-    parsePositiveNumber(property?.built_up_area_sqft ?? property?.builtUpAreaSqft) ??
-    parsePositiveNumber(property?.carpet_area_sqft ?? property?.carpetAreaSqft) ??
-    parsePositiveNumber(property?.plot_area_sqft ?? property?.plotAreaSqft) ??
-    parsePositiveNumber(property?.area ?? property?.sqft);
-
+  const areaNum = getPrimaryAreaSqft(property);
   if (areaNum !== null) {
     specs.push({ key: 'area', icon: 'area', label: `${Math.round(areaNum).toLocaleString('en-IN')} sq ft` });
   }

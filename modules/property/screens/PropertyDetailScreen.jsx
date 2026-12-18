@@ -64,6 +64,7 @@ import {
     formatIndianPrice,
     formatFeatureForDisplay,
     formatEnumLabel,
+    getPrimaryAreaSqft,
 } from '../utils/propertyCardUtils';
 
 // ─── Responsive Helpers ──────────────────────────────────────────────────────
@@ -1024,10 +1025,8 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
     const detailPills = [];
 
     if (typeInfo.isPlot) {
-        // Plot: use plot_area_sqft first, fall back to area_sqft for legacy records; NO bedrooms/bathrooms/built year
-        const plotArea =
-            parsePositiveNum(property.plot_area_sqft ?? property.plotAreaSqft) ??
-            parsePositiveNum(property.area_sqft ?? property.areaSqft ?? property.area ?? property.sqft);
+        // Plot: use plot_area_sqft as primary plot area (legacy area_sqft fallback only when plot_area_sqft is null)
+        const plotArea = getPrimaryAreaSqft(property);
         if (plotArea !== null) {
             primaryCards.push({
                 key: 'plot_area',
@@ -1083,10 +1082,7 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
                 value: String(Math.floor(washrooms)),
             });
         }
-        const commArea =
-            parsePositiveNum(property.carpet_area_sqft ?? property.carpetAreaSqft) ??
-            parsePositiveNum(property.built_up_area_sqft ?? property.builtUpAreaSqft) ??
-            parsePositiveNum(property.area_sqft ?? property.areaSqft ?? property.area ?? property.sqft);
+        const commArea = getPrimaryAreaSqft(property);
         if (commArea !== null) {
             primaryCards.push({
                 key: 'area',
@@ -1123,12 +1119,7 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
                 value: String(Math.floor(baths)),
             });
         }
-        const primaryArea =
-            parsePositiveNum(property.area_sqft ?? property.areaSqft) ??
-            parsePositiveNum(property.built_up_area_sqft ?? property.builtUpAreaSqft) ??
-            parsePositiveNum(property.carpet_area_sqft ?? property.carpetAreaSqft) ??
-            parsePositiveNum(property.plot_area_sqft ?? property.plotAreaSqft) ??
-            parsePositiveNum(property.area ?? property.sqft);
+        const primaryArea = getPrimaryAreaSqft(property);
         if (primaryArea !== null) {
             primaryCards.push({
                 key: 'area',
