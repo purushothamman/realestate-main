@@ -88,9 +88,17 @@ export default function PropertyEditScreen({
   navigation,
   route,
   property,
+  onBack,
   onSaved: propOnSaved,
 }) {
   const onSaved = propOnSaved || route?.params?.onSaved;
+  const goBackSafely = () => {
+    if (typeof onBack === 'function') {
+      onBack();
+    } else if (typeof navigation?.goBack === 'function') {
+      navigation.goBack();
+    }
+  };
   const initialProp = property || route?.params?.property || {};
   const propId = initialProp.id || initialProp.property_id;
 
@@ -328,9 +336,7 @@ export default function PropertyEditScreen({
         {
           text: 'OK',
           onPress: () => {
-            if (typeof navigation?.goBack === 'function') {
-              navigation.goBack();
-            }
+            goBackSafely();
           },
         },
       ]);
@@ -343,23 +349,23 @@ export default function PropertyEditScreen({
 
   const handleDiscard = () => {
     if (!touched) {
-      navigation?.goBack?.();
+      goBackSafely();
       return;
     }
     Alert.alert('Discard Changes?', 'All unsaved edits will be lost.', [
       { text: 'Keep Editing', style: 'cancel' },
-      { text: 'Discard', style: 'destructive', onPress: () => navigation?.goBack?.() },
+      { text: 'Discard', style: 'destructive', onPress: () => goBackSafely() },
     ]);
   };
 
   const handleBack = () => {
     if (!touched) {
-      navigation?.goBack?.();
+      goBackSafely();
       return;
     }
     Alert.alert('Unsaved Changes', 'Leave without saving?', [
       { text: 'Stay', style: 'cancel' },
-      { text: 'Leave', style: 'destructive', onPress: () => navigation?.goBack?.() },
+      { text: 'Leave', style: 'destructive', onPress: () => goBackSafely() },
     ]);
   };
 

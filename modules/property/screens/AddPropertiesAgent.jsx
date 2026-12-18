@@ -437,7 +437,7 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
             const data = await response.json();
 
             if (!response.ok) {
-                throw new Error(data.message || 'Failed to add property');
+                throw new Error(data.error || data.message || 'Failed to add property');
             }
 
             Animated.sequence([
@@ -494,7 +494,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                 {
                     text: 'Yes',
                     onPress: () => {
-                        if (onShowEditProperty) {
+                        if (onBack) {
+                            onBack();
+                        } else if (onShowEditProperty) {
                             onShowEditProperty();
                         }
                     },

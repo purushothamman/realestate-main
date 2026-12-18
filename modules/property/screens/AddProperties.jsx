@@ -390,7 +390,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                 {
                     text: 'Yes',
                     onPress: () => {
-                        if (onShowEditProperty) {
+                        if (onBack) {
+                            onBack();
+                        } else if (onShowEditProperty) {
                             onShowEditProperty();
                         }
                     },

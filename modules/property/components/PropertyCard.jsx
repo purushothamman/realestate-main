@@ -10,6 +10,7 @@ import {
 import {
   Heart,
   MapPin,
+  Bed,
   Bath,
   Maximize2,
   Compass,
@@ -21,7 +22,7 @@ import {
   formatConfigAndTypeLine,
   formatLocationLine,
   getPropertyCardSpecs,
-  formatIndianPrice,
+  formatPropertyPrice,
 } from '../utils/propertyCardUtils';
 
 export default function PropertyCard({
@@ -59,12 +60,15 @@ export default function PropertyCard({
   const title = property?.title || property?.name || 'Untitled Property';
   const locationLine = formatLocationLine(property);
   const specs = getPropertyCardSpecs(property);
-  const priceText = formatIndianPrice(property);
+  const priceText = formatPropertyPrice(property);
 
   const isSoldOrRented =
     property?.status === 'sold' || property?.status === 'rented';
 
   const renderSpecIcon = (iconType) => {
+    if (iconType === 'bed') {
+      return <Bed size={13} color="#6B7280" strokeWidth={2} />;
+    }
     if (iconType === 'bath') {
       return <Bath size={13} color="#6B7280" strokeWidth={2} />;
     }
@@ -150,7 +154,7 @@ export default function PropertyCard({
             </View>
           )}
 
-          {/* 4. Compact Specs Row (No bedroom icon/count) */}
+          {/* 4. Compact Specs Row */}
           {specs.length > 0 && (
             <View style={styles.specsRow}>
               {specs.map((spec, idx) => (
@@ -167,7 +171,7 @@ export default function PropertyCard({
             </View>
           )}
 
-          {/* 5. Standardized INR Price */}
+          {/* 5. Formatted Price (AED / Legacy INR) */}
           {!!priceText && (
             <Text style={styles.price} numberOfLines={1}>
               {priceText}

@@ -54,17 +54,32 @@ import {
     Layers,
     Check,
     Briefcase,
+    Eye,
+    KeyRound,
+    FileCheck,
+    ExternalLink,
+    Clock,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
 import { useFavorites } from '../../../context/FavoritesContext';
 import {
     getListingBadge,
     resolvePropertyTypeInfo,
+    formatConfigAndTypeLine,
     formatLocationLine,
-    formatIndianPrice,
+    formatPropertyPrice,
+    formatCurrencyPrice,
+    formatStandardNumber,
     formatFeatureForDisplay,
     formatEnumLabel,
-    getPrimaryAreaSqft,
+    formatEmirateLabel,
+    getPrimaryAreaInfo,
+    isLegacyInrProperty,
+    hasUaeLocation,
+    isStudioProperty,
+    getScenicViews,
+    PLOT_SPEC_FEATURE_KEYS,
+    COMMERCIAL_SPEC_FEATURE_KEYS,
 } from '../utils/propertyCardUtils';
 
 // ─── Responsive Helpers ──────────────────────────────────────────────────────
@@ -383,7 +398,9 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
         [property.address, property.city, property.state].filter(Boolean).join(', ');
     const listingBadge = getListingBadge(property);
     const typeInfo = resolvePropertyTypeInfo(property);
-    const propertyPrice = formatIndianPrice(property);
+    const configTypeLine = formatConfigAndTypeLine(property);
+    const propertyPrice = formatPropertyPrice(property);
+    const scenicViews = getScenicViews(property);
     const propertyStatus = property.status || 'active';
     const description = property.description ? String(property.description).trim() : '';
 
@@ -772,6 +789,7 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                     propertyStatus={propertyStatus}
                                     listingBadge={listingBadge}
                                     typeInfo={typeInfo}
+                                    configTypeLine={configTypeLine}
                                     horizontalPad={horizontalPad}
                                     isTablet={isTablet}
                                     isDesktop={isDesktop}
@@ -780,6 +798,17 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                     property={property}
                                     typeInfo={typeInfo}
                                     parsedFeatures={parsedFeatures}
+                                    horizontalPad={horizontalPad}
+                                    isTablet={isTablet}
+                                />
+                                <CompletionOwnershipSection
+                                    property={property}
+                                    listingBadge={listingBadge}
+                                    horizontalPad={horizontalPad}
+                                    isTablet={isTablet}
+                                />
+                                <PropertyViewsSection
+                                    scenicViews={scenicViews}
                                     horizontalPad={horizontalPad}
                                     isTablet={isTablet}
                                 />
@@ -792,12 +821,14 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                 ) : null}
                                 <FeaturesSection
                                     parsedFeatures={parsedFeatures}
+                                    typeInfo={typeInfo}
                                     horizontalPad={horizontalPad}
                                     isTablet={isTablet}
                                 />
                             </View>
                             <View style={styles.desktopRight}>
                                 <LocationSection
+                                    property={property}
                                     propertyAddress={propertyAddress}
                                     propertyImages={propertyImages}
                                     horizontalPad={horizontalPad}
@@ -833,6 +864,7 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                 propertyStatus={propertyStatus}
                                 listingBadge={listingBadge}
                                 typeInfo={typeInfo}
+                                configTypeLine={configTypeLine}
                                 horizontalPad={horizontalPad}
                                 isTablet={isTablet}
                                 isDesktop={isDesktop}
@@ -841,6 +873,17 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                                 property={property}
                                 typeInfo={typeInfo}
                                 parsedFeatures={parsedFeatures}
+                                horizontalPad={horizontalPad}
+                                isTablet={isTablet}
+                            />
+                            <CompletionOwnershipSection
+                                property={property}
+                                listingBadge={listingBadge}
+                                horizontalPad={horizontalPad}
+                                isTablet={isTablet}
+                            />
+                            <PropertyViewsSection
+                                scenicViews={scenicViews}
                                 horizontalPad={horizontalPad}
                                 isTablet={isTablet}
                             />
@@ -853,10 +896,12 @@ export default function PropertyDetailScreen({ navigation, onBack, route, user }
                             ) : null}
                             <FeaturesSection
                                 parsedFeatures={parsedFeatures}
+                                typeInfo={typeInfo}
                                 horizontalPad={horizontalPad}
                                 isTablet={isTablet}
                             />
                             <LocationSection
+                                property={property}
                                 propertyAddress={propertyAddress}
                                 propertyImages={propertyImages}
                                 horizontalPad={horizontalPad}
@@ -904,6 +949,7 @@ function PropertyHeader({
     propertyStatus,
     listingBadge,
     typeInfo,
+    configTypeLine,
     horizontalPad,
     isTablet,
     isDesktop,
@@ -912,6 +958,55 @@ function PropertyHeader({
         ? ['#2563EB', '#1D4ED8']
         : ['#2D6A4F', '#1e4d38'];
     const isVerified = Boolean(property.isVerified || property.is_verified);
+    const legacyInr = isLegacyInrProperty(property);
+
+    const subtypeLabel = typeInfo?.isCommercial
+        ? formatEnumLabel(property.commercial_subtype || property.commercialSubtype)
+        : null;
+    const typeBadgeLabel =
+        typeInfo?.displayName && subtypeLabel
+            ? `${typeInfo.displayName} · ${subtypeLabel}`
+            : typeInfo?.displayName || null;
+
+    const completionLabel = formatEnumLabel(
+        property.completion_status || property.completionStatus
+    );
+    const ownershipLabel = !listingBadge.isRent
+        ? formatEnumLabel(property.ownership_type || property.ownershipType)
+        : null;
+
+    const financialPills = [];
+    if (!legacyInr) {
+        if (listingBadge.isRent) {
+            const cheques = parsePositiveNum(
+                property.number_of_cheques ?? property.numberOfCheques
+            );
+            if (cheques !== null) {
+                const c = Math.floor(cheques);
+                financialPills.push(`${c} ${c === 1 ? 'Cheque' : 'Cheques'}`);
+            }
+            const depositText = formatCurrencyPrice(
+                property.security_deposit_aed ?? property.securityDepositAed,
+                'AED'
+            );
+            if (depositText) financialPills.push(`Deposit: ${depositText}`);
+
+            const agencyFeeText = formatCurrencyPrice(
+                property.agency_fee_aed ?? property.agencyFeeAed,
+                'AED'
+            );
+            if (agencyFeeText) financialPills.push(`Agency Fee: ${agencyFeeText}`);
+        }
+
+        const serviceCharge = parsePositiveNum(
+            property.service_charge_aed_per_sqft_year ?? property.serviceChargeAedPerSqftYear
+        );
+        if (serviceCharge !== null) {
+            financialPills.push(
+                `Service Charge: AED ${formatStandardNumber(serviceCharge)}/sq ft/yr`
+            );
+        }
+    }
 
     return (
         <View style={[styles.propertyHeader, { paddingHorizontal: horizontalPad }]}>
@@ -921,12 +1016,24 @@ function PropertyHeader({
                         {listingBadge.label}
                     </Text>
                 </LinearGradient>
-                {typeInfo?.displayName ? (
+                {typeBadgeLabel ? (
                     <View style={styles.propertyTypeBadge}>
                         <Building2 size={isTablet ? 15 : 13} color="#1F2937" strokeWidth={2.2} />
                         <Text style={[styles.propertyTypeBadgeText, isTablet && styles.badgeTextTablet]}>
-                            {typeInfo.displayName}
+                            {typeBadgeLabel}
                         </Text>
+                    </View>
+                ) : null}
+                {completionLabel ? (
+                    <View style={styles.completionPillBadge}>
+                        <Clock size={12} color="#1D4ED8" strokeWidth={2.3} />
+                        <Text style={styles.completionPillText}>{completionLabel}</Text>
+                    </View>
+                ) : null}
+                {ownershipLabel ? (
+                    <View style={styles.ownershipPillBadge}>
+                        <KeyRound size={12} color="#2D6A4F" strokeWidth={2.3} />
+                        <Text style={styles.ownershipPillText}>{ownershipLabel}</Text>
                     </View>
                 ) : null}
                 {(property.status === 'sold' || property.status === 'rented') && (
@@ -957,6 +1064,10 @@ function PropertyHeader({
                 )}
             </View>
 
+            {configTypeLine ? (
+                <Text style={styles.overviewConfigLine}>{configTypeLine}</Text>
+            ) : null}
+
             <Text
                 style={[
                     styles.title,
@@ -983,6 +1094,16 @@ function PropertyHeader({
                     <Text style={[styles.price, isTablet && styles.priceTablet]}>{propertyPrice}</Text>
                 </View>
             ) : null}
+
+            {financialPills.length > 0 ? (
+                <View style={styles.financialMetaRow}>
+                    {financialPills.map((text, idx) => (
+                        <View key={idx} style={styles.financialMetaPill}>
+                            <Text style={styles.financialMetaText}>{text}</Text>
+                        </View>
+                    ))}
+                </View>
+            ) : null}
         </View>
     );
 }
@@ -999,6 +1120,8 @@ function parsePositiveNum(raw) {
 function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTablet }) {
     const iconSize = isTablet ? 24 : 20;
     const currentYear = new Date().getFullYear();
+    const legacyInr = isLegacyInrProperty(property);
+    const fmtInt = (val) => formatStandardNumber(Math.round(val));
 
     const getRawFeatureVal = (key) => {
         const target = key.toLowerCase();
@@ -1021,36 +1144,33 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
             ? Math.floor(Number(rawYearBuilt))
             : null;
 
+    const maidsRoomRaw = property.maids_room ?? property.maidsRoom;
+    const hasMaidsRoom =
+        maidsRoomRaw === true ||
+        maidsRoomRaw === 1 ||
+        maidsRoomRaw === '1' ||
+        String(maidsRoomRaw || '').toLowerCase() === 'true';
+
+    const areaInfo = getPrimaryAreaInfo(property);
     const primaryCards = [];
     const detailPills = [];
 
     if (typeInfo.isPlot) {
-        // Plot: use plot_area_sqft as primary plot area (legacy area_sqft fallback only when plot_area_sqft is null)
-        const plotArea = getPrimaryAreaSqft(property);
-        if (plotArea !== null) {
+        if (areaInfo !== null) {
             primaryCards.push({
                 key: 'plot_area',
                 icon: <Maximize size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
                 label: 'Plot Area',
-                value: `${Math.round(plotArea).toLocaleString('en-IN')} sq ft`,
+                value: `${fmtInt(areaInfo.value)} sq ft`,
             });
         }
-        const facing = String(property.facing || '').trim();
-        if (facing) {
+        const gfa = parsePositiveNum(getRawFeatureVal('gfa_sqft'));
+        if (gfa !== null) {
             primaryCards.push({
-                key: 'facing',
-                icon: <Compass size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
-                label: 'Facing',
-                value: facing,
-            });
-        }
-        const roadWidth = parsePositiveNum(getRawFeatureVal('road_width_ft'));
-        if (roadWidth !== null) {
-            primaryCards.push({
-                key: 'road_width',
-                icon: <Navigation size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
-                label: 'Road Width',
-                value: `${roadWidth} ft`,
+                key: 'gfa',
+                icon: <Layers size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'GFA',
+                value: `${fmtInt(gfa)} sq ft`,
             });
         }
         const zoning = formatEnumLabel(getRawFeatureVal('zoning_type'));
@@ -1062,8 +1182,41 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
                 value: zoning,
             });
         }
+        const facing = String(property.facing || '').trim();
+        if (facing) {
+            primaryCards.push({
+                key: 'facing',
+                icon: <Compass size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: 'Facing',
+                value: facing,
+            });
+        }
+
+        const plotLen = parsePositiveNum(getRawFeatureVal('plot_length_ft'));
+        const plotWid = parsePositiveNum(getRawFeatureVal('plot_width_ft'));
+        if (plotLen !== null && plotWid !== null) {
+            detailPills.push(
+                `Dimensions: ${formatStandardNumber(plotLen)} × ${formatStandardNumber(plotWid)} ft`
+            );
+        } else {
+            if (plotLen !== null) detailPills.push(`Length: ${formatStandardNumber(plotLen)} ft`);
+            if (plotWid !== null) detailPills.push(`Width: ${formatStandardNumber(plotWid)} ft`);
+        }
+        const roadWidth = parsePositiveNum(getRawFeatureVal('road_width_ft'));
+        if (roadWidth !== null) detailPills.push(`Road Width: ${formatStandardNumber(roadWidth)} ft`);
+        const farRatio = getRawFeatureVal('far_ratio');
+        if (farRatio) detailPills.push(`FAR Ratio: ${farRatio}`);
+        const permittedHeight = getRawFeatureVal('permitted_height');
+        if (permittedHeight) detailPills.push(`Permitted Height: ${permittedHeight}`);
+
+        (parsedFeatures || []).forEach((f) => {
+            const fk = String(f.name || f.feature_name || '').trim().toLowerCase();
+            if (fk === 'boundary_wall' || fk === 'corner_plot') {
+                const formatted = formatFeatureForDisplay(f);
+                if (formatted) detailPills.push(formatted.fullLabel);
+            }
+        });
     } else if (typeInfo.isCommercial) {
-        // Commercial: NO bedrooms; show subtype, washrooms, area, built year only when present
         const subtypeLabel = formatEnumLabel(property.commercial_subtype || property.commercialSubtype);
         if (subtypeLabel) {
             primaryCards.push({
@@ -1071,6 +1224,14 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
                 icon: <Briefcase size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
                 label: 'Type',
                 value: subtypeLabel,
+            });
+        }
+        if (areaInfo !== null) {
+            primaryCards.push({
+                key: 'area',
+                icon: <Maximize size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                label: areaInfo.label,
+                value: `${fmtInt(areaInfo.value)} sq ft`,
             });
         }
         const washrooms = parsePositiveNum(property.bathrooms ?? property.baths);
@@ -1082,15 +1243,6 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
                 value: String(Math.floor(washrooms)),
             });
         }
-        const commArea = getPrimaryAreaSqft(property);
-        if (commArea !== null) {
-            primaryCards.push({
-                key: 'area',
-                icon: <Maximize size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
-                label: 'Area',
-                value: `${Math.round(commArea).toLocaleString('en-IN')} sq ft`,
-            });
-        }
         if (validYearBuilt !== null) {
             primaryCards.push({
                 key: 'built',
@@ -1100,15 +1252,24 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
             });
         }
     } else {
-        // Residential (Apartment / Villa) — show only real non-null values
-        const beds = parsePositiveNum(property.bedrooms ?? property.beds);
-        if (beds !== null) {
+        // Residential (Apartment / Villa) — show only genuine values
+        if (typeInfo.key !== 'villa' && isStudioProperty(property)) {
             primaryCards.push({
-                key: 'bedrooms',
+                key: 'config',
                 icon: <Bed size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
-                label: 'Bedrooms',
-                value: String(Math.floor(beds)),
+                label: 'Configuration',
+                value: 'Studio',
             });
+        } else {
+            const beds = parsePositiveNum(property.bedrooms ?? property.beds);
+            if (beds !== null) {
+                primaryCards.push({
+                    key: 'bedrooms',
+                    icon: <Bed size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                    label: 'Bedrooms',
+                    value: `${Math.floor(beds)} BR`,
+                });
+            }
         }
         const baths = parsePositiveNum(property.bathrooms ?? property.baths);
         if (baths !== null) {
@@ -1119,14 +1280,24 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
                 value: String(Math.floor(baths)),
             });
         }
-        const primaryArea = getPrimaryAreaSqft(property);
-        if (primaryArea !== null) {
+        if (areaInfo !== null) {
             primaryCards.push({
                 key: 'area',
                 icon: <Maximize size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
-                label: 'Area',
-                value: `${Math.round(primaryArea).toLocaleString('en-IN')} sq ft`,
+                label: areaInfo.label,
+                value: `${fmtInt(areaInfo.value)} sq ft`,
             });
+        }
+        if (typeInfo.key === 'villa') {
+            const villaPlot = parsePositiveNum(property.plot_area_sqft ?? property.plotAreaSqft);
+            if (villaPlot !== null) {
+                primaryCards.push({
+                    key: 'plot_area',
+                    icon: <Trees size={iconSize} color="#2D6A4F" strokeWidth={2.5} />,
+                    label: 'Plot Area',
+                    value: `${fmtInt(villaPlot)} sq ft`,
+                });
+            }
         }
         if (validYearBuilt !== null) {
             primaryCards.push({
@@ -1138,19 +1309,23 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
         }
     }
 
-    // Secondary structured spec pills (for built properties — never shown if null)
+    // Secondary structured spec pills for built properties (Apartment, Villa, Commercial)
     if (!typeInfo.isPlot) {
-        const carpet = parsePositiveNum(property.carpet_area_sqft ?? property.carpetAreaSqft);
-        const builtUp = parsePositiveNum(property.built_up_area_sqft ?? property.builtUpAreaSqft);
-        const villaPlot = typeInfo.key === 'villa' ? parsePositiveNum(property.plot_area_sqft ?? property.plotAreaSqft) : null;
-        if (carpet !== null) detailPills.push(`Carpet: ${Math.round(carpet).toLocaleString('en-IN')} sq ft`);
-        if (builtUp !== null) detailPills.push(`Built-up: ${Math.round(builtUp).toLocaleString('en-IN')} sq ft`);
-        if (villaPlot !== null) detailPills.push(`Plot: ${Math.round(villaPlot).toLocaleString('en-IN')} sq ft`);
+        if (legacyInr) {
+            const carpet = parsePositiveNum(property.carpet_area_sqft ?? property.carpetAreaSqft);
+            const builtUp = parsePositiveNum(property.built_up_area_sqft ?? property.builtUpAreaSqft);
+            if (carpet !== null) detailPills.push(`Carpet: ${fmtInt(carpet)} sq ft`);
+            if (builtUp !== null) detailPills.push(`Built-up: ${fmtInt(builtUp)} sq ft`);
+        }
 
         if (typeInfo.isResidential && property.balconies != null && Number(property.balconies) > 0) {
             const b = Math.floor(Number(property.balconies));
             detailPills.push(`${b} ${b === 1 ? 'Balcony' : 'Balconies'}`);
         }
+        if (typeInfo.isResidential && hasMaidsRoom) {
+            detailPills.push("Maid's Room");
+        }
+
         const floorNum = property.floor_number ?? property.floorNumber;
         const totalFloors = property.total_floors ?? property.totalFloors;
         if (floorNum !== null && floorNum !== undefined && floorNum !== '') {
@@ -1159,15 +1334,30 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
         } else if (totalFloors != null && Number(totalFloors) > 0) {
             detailPills.push(`${totalFloors} ${Number(totalFloors) === 1 ? 'Floor' : 'Floors'}`);
         }
+
         const furnishing = formatEnumLabel(property.furnishing_status || property.furnishingStatus);
         if (furnishing) detailPills.push(furnishing);
-        const possession = formatEnumLabel(property.possession_status || property.possessionStatus);
-        if (possession) detailPills.push(possession);
+
+        if (legacyInr && !(property.completion_status || property.completionStatus)) {
+            const possession = formatEnumLabel(property.possession_status || property.possessionStatus);
+            if (possession) detailPills.push(possession);
+        }
+
         if (property.parking_spaces != null && Number(property.parking_spaces) > 0) {
             const p = Math.floor(Number(property.parking_spaces));
             detailPills.push(`${p} Parking`);
         }
         if (property.facing) detailPills.push(`${property.facing} Facing`);
+
+        if (typeInfo.isCommercial) {
+            (parsedFeatures || []).forEach((f) => {
+                const fk = String(f.name || f.feature_name || '').trim().toLowerCase();
+                if (COMMERCIAL_SPEC_FEATURE_KEYS.has(fk)) {
+                    const formatted = formatFeatureForDisplay(f);
+                    if (formatted) detailPills.push(formatted.fullLabel);
+                }
+            });
+        }
     }
 
     if (primaryCards.length === 0 && detailPills.length === 0) {
@@ -1198,6 +1388,139 @@ function SpecsSection({ property, typeInfo, parsedFeatures, horizontalPad, isTab
                     ))}
                 </View>
             )}
+        </View>
+    );
+}
+
+function CompletionOwnershipSection({ property, listingBadge, horizontalPad, isTablet }) {
+    const rawCompletion = String(
+        property.completion_status || property.completionStatus || ''
+    )
+        .trim()
+        .toLowerCase();
+    const completionLabel = formatEnumLabel(rawCompletion);
+    const isOffPlan = rawCompletion === 'off_plan';
+    const handoverDate = isOffPlan
+        ? String(property.handover_date || property.handoverDate || '').trim()
+        : '';
+    const paymentPlan = isOffPlan
+        ? String(property.payment_plan || property.paymentPlan || '').trim()
+        : '';
+    const ownershipLabel = !listingBadge.isRent
+        ? formatEnumLabel(property.ownership_type || property.ownershipType)
+        : null;
+    const reraPermit = String(
+        property.rera_permit_number || property.reraPermitNumber || ''
+    ).trim();
+    const trakheesiUrl = String(
+        property.trakheesi_qr_url || property.trakheesiQrUrl || ''
+    ).trim();
+
+    const rows = [];
+    if (completionLabel) {
+        rows.push({ key: 'completion', label: 'Completion Status', value: completionLabel });
+    }
+    if (handoverDate) {
+        rows.push({ key: 'handover', label: 'Handover Date', value: handoverDate });
+    }
+    if (paymentPlan) {
+        rows.push({ key: 'payment_plan', label: 'Payment Plan', value: paymentPlan });
+    }
+    if (ownershipLabel) {
+        rows.push({ key: 'ownership', label: 'Ownership Type', value: ownershipLabel });
+    }
+    if (reraPermit) {
+        rows.push({ key: 'rera', label: 'RERA Permit No.', value: reraPermit });
+    }
+
+    if (rows.length === 0 && !trakheesiUrl) return null;
+
+    const isHttpUrl = /^https?:\/\//i.test(trakheesiUrl);
+    const sectionHeading =
+        reraPermit || trakheesiUrl
+            ? 'Completion, Ownership & Regulatory'
+            : 'Completion & Ownership';
+
+    return (
+        <View style={[styles.section, { paddingHorizontal: horizontalPad }]}>
+            <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, isTablet && styles.sectionTitleTablet]}>
+                    {sectionHeading}
+                </Text>
+                <View style={styles.sectionDivider} />
+            </View>
+
+            {rows.length > 0 && (
+                <View style={styles.infoGrid}>
+                    {rows.map((row) => (
+                        <View key={row.key} style={styles.infoTile}>
+                            <Text style={styles.infoTileLabel}>{row.label}</Text>
+                            <Text style={styles.infoTileValue}>{row.value}</Text>
+                        </View>
+                    ))}
+                </View>
+            )}
+
+            {trakheesiUrl ? (
+                isHttpUrl ? (
+                    <TouchableOpacity
+                        style={styles.trakheesiRow}
+                        activeOpacity={0.75}
+                        onPress={() =>
+                            Linking.openURL(trakheesiUrl).catch(() =>
+                                Alert.alert('Trakheesi Verification', trakheesiUrl)
+                            )
+                        }
+                    >
+                        <View style={styles.trakheesiLeft}>
+                            <FileCheck size={17} color="#2D6A4F" strokeWidth={2.3} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.trakheesiTitle}>Trakheesi Verification</Text>
+                                <Text style={styles.trakheesiSub} numberOfLines={1}>
+                                    {trakheesiUrl}
+                                </Text>
+                            </View>
+                        </View>
+                        <ExternalLink size={16} color="#2D6A4F" strokeWidth={2.3} />
+                    </TouchableOpacity>
+                ) : (
+                    <View style={styles.trakheesiRow}>
+                        <View style={styles.trakheesiLeft}>
+                            <FileCheck size={17} color="#2D6A4F" strokeWidth={2.3} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={styles.trakheesiTitle}>Trakheesi Info</Text>
+                                <Text style={styles.trakheesiSub}>{trakheesiUrl}</Text>
+                            </View>
+                        </View>
+                    </View>
+                )
+            ) : null}
+        </View>
+    );
+}
+
+function PropertyViewsSection({ scenicViews, horizontalPad, isTablet }) {
+    if (!Array.isArray(scenicViews) || scenicViews.length === 0) {
+        return null;
+    }
+
+    return (
+        <View style={[styles.section, { paddingHorizontal: horizontalPad }]}>
+            <View style={styles.sectionHeader}>
+                <Text style={[styles.sectionTitle, isTablet && styles.sectionTitleTablet]}>
+                    Property Views
+                </Text>
+                <View style={styles.sectionDivider} />
+            </View>
+            <View style={styles.featuresGrid}>
+                {scenicViews.map((viewLabel, idx) => (
+                    <FeatureChip
+                        key={`${viewLabel}-${idx}`}
+                        icon={<Eye size={15} color="#2D6A4F" strokeWidth={2.4} />}
+                        label={viewLabel}
+                    />
+                ))}
+            </View>
         </View>
     );
 }
@@ -1235,7 +1558,7 @@ function DescriptionSection({ description, horizontalPad, isTablet }) {
     );
 }
 
-function FeaturesSection({ parsedFeatures, horizontalPad, isTablet }) {
+function FeaturesSection({ parsedFeatures, typeInfo, horizontalPad, isTablet }) {
     const iconMap = {
         pool: <Droplet size={15} color="#2D6A4F" strokeWidth={2.5} />,
         garage: <Car size={15} color="#2D6A4F" strokeWidth={2.5} />,
@@ -1261,7 +1584,18 @@ function FeaturesSection({ parsedFeatures, horizontalPad, isTablet }) {
         );
     };
 
+    const excludedKeys = typeInfo?.isPlot
+        ? PLOT_SPEC_FEATURE_KEYS
+        : typeInfo?.isCommercial
+            ? COMMERCIAL_SPEC_FEATURE_KEYS
+            : null;
+
     const displayFeatures = (parsedFeatures || [])
+        .filter((f) => {
+            if (!excludedKeys) return true;
+            const k = String(f?.name || f?.feature_name || '').trim().toLowerCase();
+            return !excludedKeys.has(k);
+        })
         .map((feature) => formatFeatureForDisplay(feature))
         .filter(Boolean);
 
@@ -1269,7 +1603,7 @@ function FeaturesSection({ parsedFeatures, horizontalPad, isTablet }) {
         <View style={[styles.featuresSection, { paddingHorizontal: horizontalPad }]}>
             <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, isTablet && styles.sectionTitleTablet]}>
-                    Features & Amenities
+                    Amenities & Features
                 </Text>
                 <View style={styles.sectionDivider} />
             </View>
@@ -1290,7 +1624,7 @@ function FeaturesSection({ parsedFeatures, horizontalPad, isTablet }) {
                             paddingVertical: 8,
                         }}
                     >
-                        No features listed for this property.
+                        No amenities listed for this property.
                     </Text>
                 )}
             </View>
@@ -1298,8 +1632,36 @@ function FeaturesSection({ parsedFeatures, horizontalPad, isTablet }) {
     );
 }
 
-function LocationSection({ propertyAddress, propertyImages, horizontalPad, isTablet, width }) {
+function LocationSection({ property = {}, propertyAddress, propertyImages, horizontalPad, isTablet, width }) {
     const mapHeight = isTablet ? 280 : 200;
+    const legacyInr = isLegacyInrProperty(property);
+    const uaeLoc = hasUaeLocation(property) && !legacyInr;
+
+    const locationRows = [];
+    if (uaeLoc) {
+        const emirateLabel = formatEmirateLabel(property.emirateLabel || property.emirate);
+        const community = String(property.community || '').trim();
+        const building = String(property.building_name || property.buildingName || '').trim();
+        const streetAddress = String(property.address || '').trim();
+        const makani = String(property.makani_number || property.makaniNumber || '').trim();
+
+        if (community) locationRows.push({ key: 'community', label: 'Community', value: community });
+        if (building) locationRows.push({ key: 'building', label: 'Building / Tower', value: building });
+        if (emirateLabel) locationRows.push({ key: 'emirate', label: 'Emirate', value: emirateLabel });
+        if (streetAddress) locationRows.push({ key: 'address', label: 'Address', value: streetAddress });
+        if (makani) locationRows.push({ key: 'makani', label: 'Makani Number', value: makani });
+    } else {
+        const streetAddress = String(property.address || '').trim();
+        const city = String(property.city || '').trim();
+        const state = String(property.state || '').trim();
+        const pincode = String(property.pincode || '').trim();
+
+        if (streetAddress) locationRows.push({ key: 'address', label: 'Address', value: streetAddress });
+        if (city) locationRows.push({ key: 'city', label: 'City', value: city });
+        if (state) locationRows.push({ key: 'state', label: 'State', value: state });
+        if (pincode) locationRows.push({ key: 'pincode', label: 'Pincode', value: pincode });
+    }
+
     return (
         <View style={[styles.section, { paddingHorizontal: horizontalPad }]}>
             <View style={styles.locationHeader}>
@@ -1316,6 +1678,17 @@ function LocationSection({ propertyAddress, propertyImages, horizontalPad, isTab
                     </Text>
                 </TouchableOpacity>
             </View>
+
+            {locationRows.length > 0 && (
+                <View style={styles.infoGrid}>
+                    {locationRows.map((row) => (
+                        <View key={row.key} style={styles.infoTile}>
+                            <Text style={styles.infoTileLabel}>{row.label}</Text>
+                            <Text style={styles.infoTileValue}>{row.value}</Text>
+                        </View>
+                    ))}
+                </View>
+            )}
 
             <View style={[styles.mapPlaceholder, { height: mapHeight, marginTop: 16 }]}>
                 <Image
@@ -1748,6 +2121,114 @@ const styles = StyleSheet.create({
         gap: 4,
     },
     verifiedText: { color: '#2D6A4F', fontSize: 12, fontWeight: '700', letterSpacing: 0.5 },
+    completionPillBadge: {
+        backgroundColor: '#EFF6FF',
+        paddingHorizontal: 11,
+        paddingVertical: 7,
+        borderRadius: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        borderWidth: 1,
+        borderColor: '#BFDBFE',
+    },
+    completionPillText: { color: '#1D4ED8', fontSize: 12, fontWeight: '700' },
+    ownershipPillBadge: {
+        backgroundColor: '#ECFDF5',
+        paddingHorizontal: 11,
+        paddingVertical: 7,
+        borderRadius: 14,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        borderWidth: 1,
+        borderColor: '#A7F3D0',
+    },
+    ownershipPillText: { color: '#2D6A4F', fontSize: 12, fontWeight: '700' },
+    overviewConfigLine: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#6B7280',
+        letterSpacing: 0.7,
+        textTransform: 'uppercase',
+        marginBottom: 4,
+    },
+    financialMetaRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: 12,
+    },
+    financialMetaPill: {
+        backgroundColor: '#F3F4F6',
+        paddingHorizontal: 11,
+        paddingVertical: 6,
+        borderRadius: 10,
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+    },
+    financialMetaText: {
+        fontSize: 12.5,
+        fontWeight: '600',
+        color: '#374151',
+    },
+    infoGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 10,
+        marginTop: 12,
+    },
+    infoTile: {
+        flexGrow: 1,
+        flexBasis: '46%',
+        minWidth: 140,
+        backgroundColor: '#F9FAFB',
+        borderRadius: 14,
+        paddingHorizontal: 14,
+        paddingVertical: 11,
+        borderWidth: 1,
+        borderColor: '#E5E7EB',
+    },
+    infoTileLabel: {
+        fontSize: 11.5,
+        fontWeight: '600',
+        color: '#6B7280',
+        marginBottom: 3,
+    },
+    infoTileValue: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#111827',
+    },
+    trakheesiRow: {
+        marginTop: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: '#ECFDF5',
+        borderRadius: 14,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+        borderWidth: 1,
+        borderColor: '#A7F3D0',
+        gap: 10,
+    },
+    trakheesiLeft: {
+        flex: 1,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    trakheesiTitle: {
+        fontSize: 13.5,
+        fontWeight: '700',
+        color: '#1F2937',
+    },
+    trakheesiSub: {
+        fontSize: 12,
+        color: '#2D6A4F',
+        marginTop: 2,
+    },
     title: {
         fontSize: 24,
         fontWeight: '800',
