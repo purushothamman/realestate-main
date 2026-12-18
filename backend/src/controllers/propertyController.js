@@ -239,12 +239,18 @@ exports.createProperty = async (req, res) => {
 exports.getVerifiedProperties = async (req, res) => {
     try {
         const [rows] = await pool.query(
-            `SELECT id, title, price, city, state, is_verified
+            `SELECT id, title, price, currency_code, city, state, is_verified
              FROM properties
              WHERE status IN ('active', 'sold', 'rented') AND is_verified = TRUE`
         );
 
-        res.json(rows);
+        res.json(
+            rows.map((r) => ({
+                ...r,
+                price: toNumericPrice(r.price),
+                currency_code: r.currency_code || 'AED',
+            }))
+        );
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

@@ -6,20 +6,33 @@ import {
   Home,
   Trees,
   Compass,
+  Eye,
+  FileCheck,
+  Sparkles,
   Check,
 } from 'lucide-react-native';
 import {
   FACING_OPTIONS,
-  POSSESSION_OPTIONS,
+  COMPLETION_STATUS_OPTIONS,
+  OWNERSHIP_TYPE_OPTIONS,
   RESIDENTIAL_FURNISHING_OPTIONS,
   COMMERCIAL_FURNISHING_OPTIONS,
   COMMERCIAL_SUBTYPE_OPTIONS,
+  OFFICE_FITOUT_OPTIONS,
   ZONING_OPTIONS,
+  getAmenitiesForType,
   sanitizeIntInput,
   sanitizeDecimalInput,
 } from '../utils/propertyFormUtils';
 
-const ChipSelector = ({ label, required, options, value, onSelect, allowToggleClear = true }) => (
+const ChipSelector = ({
+  label,
+  required,
+  options,
+  value,
+  onSelect,
+  allowToggleClear = true,
+}) => (
   <View style={s.inputGroup}>
     <Text style={s.label}>
       {label}
@@ -70,7 +83,14 @@ const YesNoToggle = ({ label, value, onChange }) => (
   </View>
 );
 
-const QuickCountSelector = ({ label, required, presets, value, onChange, placeholder }) => (
+const QuickCountSelector = ({
+  label,
+  required,
+  presets,
+  value,
+  onChange,
+  placeholder,
+}) => (
   <View style={s.inputGroup}>
     <Text style={s.label}>
       {label}
@@ -107,12 +127,22 @@ const QuickCountSelector = ({ label, required, presets, value, onChange, placeho
   </View>
 );
 
-export default function PropertySpecificationsSection({ propertyData, onFieldChange }) {
+export default function PropertySpecificationsSection({
+  propertyData,
+  onFieldChange,
+  onToggleAmenity,
+  onToggleView,
+  viewOptions = [],
+  isLegacyInr = false,
+  cardStyle,
+}) {
   const type = String(propertyData.propertyType || '').toLowerCase();
+  const subtype = String(propertyData.commercialSubtype || '').toLowerCase();
   const isApartment = type === 'apartment';
   const isVilla = type === 'villa';
   const isPlot = type === 'plot';
   const isCommercial = type === 'commercial';
+  const isSale = propertyData.status === 'sale';
 
   const typeBadgeMeta = isApartment
     ? { label: 'Apartment Specifications', Icon: Building2 }
@@ -125,9 +155,10 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
           : { label: 'Property Specifications', Icon: SlidersHorizontal };
 
   const TypeIcon = typeBadgeMeta.Icon;
+  const dynamicAmenities = getAmenitiesForType(type, subtype);
 
   return (
-    <View style={s.section}>
+    <View style={[s.section, cardStyle]}>
       <View style={s.sectionHeader}>
         <View style={s.sectionIconBox}>
           <TypeIcon color="#2D6A4F" size={20} />
@@ -136,7 +167,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
           <Text style={s.sectionTitle}>{typeBadgeMeta.label}</Text>
           <Text style={s.sectionSub}>
             {type
-              ? 'Showing attributes relevant to your selected property type'
+              ? 'Showing UAE attributes relevant to your selected property type'
               : 'Select a property type above to unlock type-specific fields'}
           </Text>
         </View>
@@ -145,17 +176,44 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
       {/* ── APARTMENT-SPECIFIC FIELDS ── */}
       {isApartment && (
         <View style={s.subBlock}>
-          <QuickCountSelector
-            label="BHK / Bedrooms"
-            required
-            presets={[1, 2, 3, 4, 5]}
-            value={propertyData.bedrooms}
-            onChange={(v) => onFieldChange('bedrooms', v)}
-            placeholder="BHK"
-          />
+          <View style={s.inputGroup}>
+            <Text style={s.label}>Unit Configuration *</Text>
+            <View style={s.toggleRow}>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                style={[s.toggleBtn, propertyData.isStudio && s.toggleBtnActive]}
+                onPress={() => onFieldChange('isStudio', true)}
+              >
+                <Text style={[s.toggleText, propertyData.isStudio && s.toggleTextActive]}>
+                  Studio
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                style={[s.toggleBtn, !propertyData.isStudio && s.toggleBtnActive]}
+                onPress={() => onFieldChange('isStudio', false)}
+              >
+                <Text style={[s.toggleText, !propertyData.isStudio && s.toggleTextActive]}>
+                  Bedrooms (BR)
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {!propertyData.isStudio && (
+            <QuickCountSelector
+              label="Bedrooms (BR)"
+              required={!isLegacyInr}
+              presets={[1, 2, 3, 4, 5]}
+              value={propertyData.bedrooms}
+              onChange={(v) => onFieldChange('bedrooms', v)}
+              placeholder="BR"
+            />
+          )}
+
           <QuickCountSelector
             label="Bathrooms"
-            required
+            required={!isLegacyInr}
             presets={[1, 2, 3, 4]}
             value={propertyData.bathrooms}
             onChange={(v) => onFieldChange('bathrooms', v)}
@@ -167,6 +225,11 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
             value={propertyData.balconies}
             onChange={(v) => onFieldChange('balconies', v)}
             placeholder="Count"
+          />
+          <YesNoToggle
+            label="Maid's Room"
+            value={propertyData.maidsRoom}
+            onChange={(v) => onFieldChange('maidsRoom', v)}
           />
           <ChipSelector
             label="Furnishing Status"
@@ -180,7 +243,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 0 or 5"
+                  placeholder="e.g., 0 or 12"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="number-pad"
                   value={propertyData.floorNumber}
@@ -193,7 +256,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 14"
+                  placeholder="e.g., 35"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="number-pad"
                   value={propertyData.totalFloors}
@@ -202,11 +265,6 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
               </View>
             </View>
           </View>
-          <YesNoToggle
-            label="Lift Available"
-            value={propertyData.liftAvailable}
-            onChange={(v) => onFieldChange('liftAvailable', v)}
-          />
         </View>
       )}
 
@@ -214,17 +272,17 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
       {isVilla && (
         <View style={s.subBlock}>
           <QuickCountSelector
-            label="BHK / Bedrooms"
-            required
+            label="Bedrooms (BR)"
+            required={!isLegacyInr}
             presets={[2, 3, 4, 5, 6]}
             value={propertyData.bedrooms}
             onChange={(v) => onFieldChange('bedrooms', v)}
-            placeholder="BHK"
+            placeholder="BR"
           />
           <QuickCountSelector
             label="Bathrooms"
-            required
-            presets={[2, 3, 4, 5]}
+            required={!isLegacyInr}
+            presets={[2, 3, 4, 5, 6]}
             value={propertyData.bathrooms}
             onChange={(v) => onFieldChange('bathrooms', v)}
             placeholder="Count"
@@ -236,13 +294,18 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
             onChange={(v) => onFieldChange('balconies', v)}
             placeholder="Count"
           />
+          <YesNoToggle
+            label="Maid's Room"
+            value={propertyData.maidsRoom}
+            onChange={(v) => onFieldChange('maidsRoom', v)}
+          />
           <View style={s.rowInputs}>
             <View style={s.halfInput}>
               <Text style={s.label}>Plot Area (sq ft)</Text>
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 3500"
+                  placeholder="e.g., 6500"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="numeric"
                   value={propertyData.plotArea}
@@ -270,28 +333,38 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
             value={propertyData.furnishingStatus}
             onSelect={(v) => onFieldChange('furnishingStatus', v)}
           />
-          <YesNoToggle
-            label="Private Garden Available"
-            value={propertyData.privateGarden}
-            onChange={(v) => onFieldChange('privateGarden', v)}
-          />
         </View>
       )}
 
       {/* ── PLOT-SPECIFIC FIELDS ── */}
       {isPlot && (
         <View style={s.subBlock}>
-          <View style={s.inputGroup}>
-            <Text style={s.label}>Plot Area (sq ft) *</Text>
-            <View style={s.inputWrapper}>
-              <TextInput
-                style={s.input}
-                placeholder="e.g., 2400"
-                placeholderTextColor="#9CA3AF"
-                keyboardType="numeric"
-                value={propertyData.plotArea}
-                onChangeText={(v) => onFieldChange('plotArea', sanitizeDecimalInput(v))}
-              />
+          <View style={s.rowInputs}>
+            <View style={s.halfInput}>
+              <Text style={s.label}>Plot Area (sq ft) *</Text>
+              <View style={s.inputWrapper}>
+                <TextInput
+                  style={s.input}
+                  placeholder="e.g., 10000"
+                  placeholderTextColor="#9CA3AF"
+                  keyboardType="numeric"
+                  value={propertyData.plotArea}
+                  onChangeText={(v) => onFieldChange('plotArea', sanitizeDecimalInput(v))}
+                />
+              </View>
+            </View>
+            <View style={s.halfInput}>
+              <Text style={s.label}>GFA (sq ft)</Text>
+              <View style={s.inputWrapper}>
+                <TextInput
+                  style={s.input}
+                  placeholder="e.g., 22000"
+                  placeholderTextColor="#9CA3AF"
+                  keyboardType="numeric"
+                  value={propertyData.gfaSqft}
+                  onChangeText={(v) => onFieldChange('gfaSqft', sanitizeDecimalInput(v))}
+                />
+              </View>
             </View>
           </View>
 
@@ -301,7 +374,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 60"
+                  placeholder="e.g., 100"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="numeric"
                   value={propertyData.plotLength}
@@ -314,7 +387,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 40"
+                  placeholder="e.g., 100"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="numeric"
                   value={propertyData.plotWidth}
@@ -329,7 +402,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
             <View style={s.inputWrapper}>
               <TextInput
                 style={s.input}
-                placeholder="e.g., 30"
+                placeholder="e.g., 40"
                 placeholderTextColor="#9CA3AF"
                 keyboardType="numeric"
                 value={propertyData.roadWidth}
@@ -369,7 +442,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
         <View style={s.subBlock}>
           <ChipSelector
             label="Commercial Subtype"
-            required
+            required={!isLegacyInr}
             options={COMMERCIAL_SUBTYPE_OPTIONS}
             value={propertyData.commercialSubtype}
             onSelect={(v) => onFieldChange('commercialSubtype', v)}
@@ -394,7 +467,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 0 or 3"
+                  placeholder="e.g., 0 or 5"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="number-pad"
                   value={propertyData.floorNumber}
@@ -407,7 +480,7 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 10"
+                  placeholder="e.g., 20"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="number-pad"
                   value={propertyData.totalFloors}
@@ -416,38 +489,255 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
               </View>
             </View>
           </View>
-          <YesNoToggle
-            label="Pantry Available"
-            value={propertyData.pantryAvailable}
-            onChange={(v) => onFieldChange('pantryAvailable', v)}
-          />
+
+          {/* Subtype-Specific Commercial Specs */}
+          {subtype === 'office' && (
+            <View style={s.subtypeCard}>
+              <Text style={s.groupHeading}>Office Specifications</Text>
+              <ChipSelector
+                label="Fit-out Status"
+                options={OFFICE_FITOUT_OPTIONS}
+                value={propertyData.fitoutStatus}
+                onSelect={(v) => onFieldChange('fitoutStatus', v)}
+              />
+              <View style={s.rowInputs}>
+                <View style={s.halfInput}>
+                  <Text style={s.label}>Cabins</Text>
+                  <View style={s.inputWrapper}>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 4"
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="number-pad"
+                      value={propertyData.cabins}
+                      onChangeText={(v) => onFieldChange('cabins', sanitizeIntInput(v))}
+                    />
+                  </View>
+                </View>
+                <View style={s.halfInput}>
+                  <Text style={s.label}>Meeting Rooms</Text>
+                  <View style={s.inputWrapper}>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 2"
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="number-pad"
+                      value={propertyData.meetingRooms}
+                      onChangeText={(v) => onFieldChange('meetingRooms', sanitizeIntInput(v))}
+                    />
+                  </View>
+                </View>
+              </View>
+              <View style={s.rowInputs}>
+                <View style={s.halfInput}>
+                  <YesNoToggle
+                    label="Pantry Available"
+                    value={propertyData.pantryAvailable}
+                    onChange={(v) => onFieldChange('pantryAvailable', v)}
+                  />
+                </View>
+                <View style={s.halfInput}>
+                  <YesNoToggle
+                    label="Reception Area"
+                    value={propertyData.receptionArea}
+                    onChange={(v) => onFieldChange('receptionArea', v)}
+                  />
+                </View>
+              </View>
+            </View>
+          )}
+
+          {subtype === 'shop' && (
+            <View style={s.subtypeCard}>
+              <Text style={s.groupHeading}>Retail Shop Specifications</Text>
+              <View style={s.rowInputs}>
+                <View style={s.halfInput}>
+                  <Text style={s.label}>Frontage (ft)</Text>
+                  <View style={s.inputWrapper}>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 30"
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="numeric"
+                      value={propertyData.frontageFt}
+                      onChangeText={(v) => onFieldChange('frontageFt', sanitizeDecimalInput(v))}
+                    />
+                  </View>
+                </View>
+                <View style={s.halfInput}>
+                  <Text style={s.label}>Power Load (kW)</Text>
+                  <View style={s.inputWrapper}>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 45"
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="numeric"
+                      value={propertyData.powerLoadKw}
+                      onChangeText={(v) => onFieldChange('powerLoadKw', sanitizeDecimalInput(v))}
+                    />
+                  </View>
+                </View>
+              </View>
+              <View style={s.rowInputs}>
+                <View style={s.halfInput}>
+                  <YesNoToggle
+                    label="Mezzanine"
+                    value={propertyData.mezzanineAvailable}
+                    onChange={(v) => onFieldChange('mezzanineAvailable', v)}
+                  />
+                </View>
+                <View style={s.halfInput}>
+                  <YesNoToggle
+                    label="F&B Approved"
+                    value={propertyData.foodBeverageApproved}
+                    onChange={(v) => onFieldChange('foodBeverageApproved', v)}
+                  />
+                </View>
+              </View>
+              <YesNoToggle
+                label="Street Facing"
+                value={propertyData.streetFacing}
+                onChange={(v) => onFieldChange('streetFacing', v)}
+              />
+            </View>
+          )}
+
+          {subtype === 'warehouse' && (
+            <View style={s.subtypeCard}>
+              <Text style={s.groupHeading}>Warehouse Specifications</Text>
+              <View style={s.rowInputs}>
+                <View style={s.halfInput}>
+                  <Text style={s.label}>Ceiling Height (ft)</Text>
+                  <View style={s.inputWrapper}>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 32"
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="numeric"
+                      value={propertyData.ceilingHeightFt}
+                      onChangeText={(v) => onFieldChange('ceilingHeightFt', sanitizeDecimalInput(v))}
+                    />
+                  </View>
+                </View>
+                <View style={s.halfInput}>
+                  <Text style={s.label}>Loading Bays</Text>
+                  <View style={s.inputWrapper}>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 3"
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="number-pad"
+                      value={propertyData.loadingBays}
+                      onChangeText={(v) => onFieldChange('loadingBays', sanitizeIntInput(v))}
+                    />
+                  </View>
+                </View>
+              </View>
+              <View style={s.inputGroup}>
+                <Text style={s.label}>Power Load (kW)</Text>
+                <View style={s.inputWrapper}>
+                  <TextInput
+                    style={s.input}
+                    placeholder="e.g., 150"
+                    placeholderTextColor="#9CA3AF"
+                    keyboardType="numeric"
+                    value={propertyData.powerLoadKw}
+                    onChangeText={(v) => onFieldChange('powerLoadKw', sanitizeDecimalInput(v))}
+                  />
+                </View>
+              </View>
+              <View style={s.rowInputs}>
+                <View style={s.halfInput}>
+                  <YesNoToggle
+                    label="Insulated"
+                    value={propertyData.insulated}
+                    onChange={(v) => onFieldChange('insulated', v)}
+                  />
+                </View>
+                <View style={s.halfInput}>
+                  <YesNoToggle
+                    label="Office Included"
+                    value={propertyData.officeSpaceIncluded}
+                    onChange={(v) => onFieldChange('officeSpaceIncluded', v)}
+                  />
+                </View>
+              </View>
+              <YesNoToggle
+                label="Truck Access"
+                value={propertyData.truckAccess}
+                onChange={(v) => onFieldChange('truckAccess', v)}
+              />
+            </View>
+          )}
+
+          {subtype === 'showroom' && (
+            <View style={s.subtypeCard}>
+              <Text style={s.groupHeading}>Showroom Specifications</Text>
+              <View style={s.rowInputs}>
+                <View style={s.halfInput}>
+                  <Text style={s.label}>Frontage (ft)</Text>
+                  <View style={s.inputWrapper}>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 60"
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="numeric"
+                      value={propertyData.frontageFt}
+                      onChangeText={(v) => onFieldChange('frontageFt', sanitizeDecimalInput(v))}
+                    />
+                  </View>
+                </View>
+                <View style={s.halfInput}>
+                  <Text style={s.label}>Ceiling Height (ft)</Text>
+                  <View style={s.inputWrapper}>
+                    <TextInput
+                      style={s.input}
+                      placeholder="e.g., 18"
+                      placeholderTextColor="#9CA3AF"
+                      keyboardType="numeric"
+                      value={propertyData.ceilingHeightFt}
+                      onChangeText={(v) => onFieldChange('ceilingHeightFt', sanitizeDecimalInput(v))}
+                    />
+                  </View>
+                </View>
+              </View>
+              <View style={s.rowInputs}>
+                <View style={s.halfInput}>
+                  <YesNoToggle
+                    label="Mezzanine"
+                    value={propertyData.mezzanineAvailable}
+                    onChange={(v) => onFieldChange('mezzanineAvailable', v)}
+                  />
+                </View>
+                <View style={s.halfInput}>
+                  <YesNoToggle
+                    label="Glass Facade"
+                    value={propertyData.glassFacade}
+                    onChange={(v) => onFieldChange('glassFacade', v)}
+                  />
+                </View>
+              </View>
+              <YesNoToggle
+                label="Corner Unit"
+                value={propertyData.cornerUnit}
+                onChange={(v) => onFieldChange('cornerUnit', v)}
+              />
+            </View>
+          )}
         </View>
       )}
 
-      {/* ── COMMON BUILT-STRUCTURE FIELDS (Apartment / Villa / Commercial / Unselected) ── */}
+      {/* ── COMMON BUILT-STRUCTURE FIELDS (BUA, Year Built, Parking, Completion) ── */}
       {!isPlot && (
         <View style={s.subBlock}>
-          <Text style={s.groupHeading}>Area, Building & Parking Details</Text>
+          <Text style={s.groupHeading}>Built-up Area, Building & Completion</Text>
           <View style={s.rowInputs}>
             <View style={s.halfInput}>
-              <Text style={s.label}>Carpet Area (sq ft)</Text>
+              <Text style={s.label}>Built-up Area (BUA, sq ft)</Text>
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 1150"
-                  placeholderTextColor="#9CA3AF"
-                  keyboardType="numeric"
-                  value={propertyData.carpetArea}
-                  onChangeText={(v) => onFieldChange('carpetArea', sanitizeDecimalInput(v))}
-                />
-              </View>
-            </View>
-            <View style={s.halfInput}>
-              <Text style={s.label}>Built-up Area (sq ft)</Text>
-              <View style={s.inputWrapper}>
-                <TextInput
-                  style={s.input}
-                  placeholder="e.g., 1400"
+                  placeholder="e.g., 1450"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="numeric"
                   value={propertyData.builtUpArea}
@@ -455,15 +745,12 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
                 />
               </View>
             </View>
-          </View>
-
-          <View style={s.rowInputs}>
             <View style={s.halfInput}>
               <Text style={s.label}>Year Built</Text>
               <View style={s.inputWrapper}>
                 <TextInput
                   style={s.input}
-                  placeholder="e.g., 2022"
+                  placeholder="e.g., 2023"
                   placeholderTextColor="#9CA3AF"
                   keyboardType="number-pad"
                   maxLength={4}
@@ -472,35 +759,119 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
                 />
               </View>
             </View>
-            <View style={s.halfInput}>
-              <Text style={s.label}>Parking Spaces</Text>
-              <View style={s.inputWrapper}>
-                <TextInput
-                  style={s.input}
-                  placeholder="e.g., 1"
-                  placeholderTextColor="#9CA3AF"
-                  keyboardType="number-pad"
-                  value={propertyData.parkingSpaces}
-                  onChangeText={(v) => onFieldChange('parkingSpaces', sanitizeIntInput(v))}
-                />
-              </View>
+          </View>
+
+          <View style={s.inputGroup}>
+            <Text style={s.label}>Parking Spaces</Text>
+            <View style={s.inputWrapper}>
+              <TextInput
+                style={s.input}
+                placeholder="e.g., 1"
+                placeholderTextColor="#9CA3AF"
+                keyboardType="number-pad"
+                value={propertyData.parkingSpaces}
+                onChangeText={(v) => onFieldChange('parkingSpaces', sanitizeIntInput(v))}
+              />
             </View>
           </View>
 
           <ChipSelector
-            label="Possession Status"
-            options={POSSESSION_OPTIONS}
-            value={propertyData.possessionStatus}
-            onSelect={(v) => onFieldChange('possessionStatus', v)}
+            label="Completion Status"
+            options={COMPLETION_STATUS_OPTIONS}
+            value={propertyData.completionStatus}
+            onSelect={(v) => onFieldChange('completionStatus', v)}
           />
+
+          {propertyData.completionStatus === 'off_plan' && (
+            <View style={s.rowInputs}>
+              <View style={s.halfInput}>
+                <Text style={s.label}>Handover Date (Optional)</Text>
+                <View style={s.inputWrapper}>
+                  <TextInput
+                    style={s.input}
+                    placeholder="e.g., Q4 2027"
+                    placeholderTextColor="#9CA3AF"
+                    maxLength={20}
+                    value={propertyData.handoverDate}
+                    onChangeText={(v) => onFieldChange('handoverDate', v)}
+                  />
+                </View>
+              </View>
+              <View style={s.halfInput}>
+                <Text style={s.label}>Payment Plan (Optional)</Text>
+                <View style={s.inputWrapper}>
+                  <TextInput
+                    style={s.input}
+                    placeholder="e.g., 60/40"
+                    placeholderTextColor="#9CA3AF"
+                    maxLength={100}
+                    value={propertyData.paymentPlan}
+                    onChangeText={(v) => onFieldChange('paymentPlan', v)}
+                  />
+                </View>
+              </View>
+            </View>
+          )}
         </View>
       )}
 
-      {/* ── FACING DIRECTION (Common to all 4 property types) ── */}
+      {/* ── OWNERSHIP & COMPLIANCE ── */}
+      {(isSale || !isLegacyInr) && (
+        <View style={s.subBlock}>
+          <View style={s.blockTitleRow}>
+            <FileCheck size={15} color="#2D6A4F" />
+            <Text style={s.groupHeadingInline}>Ownership & Regulatory (Optional)</Text>
+          </View>
+
+          {isSale && (
+            <ChipSelector
+              label="Ownership Type"
+              options={OWNERSHIP_TYPE_OPTIONS}
+              value={propertyData.ownershipType}
+              onSelect={(v) => onFieldChange('ownershipType', v)}
+            />
+          )}
+
+          {!isLegacyInr && (
+            <View style={s.rowInputs}>
+              <View style={s.halfInput}>
+                <Text style={s.label}>RERA Permit No.</Text>
+                <View style={s.inputWrapper}>
+                  <TextInput
+                    style={s.input}
+                    placeholder="e.g., 7123456789"
+                    placeholderTextColor="#9CA3AF"
+                    maxLength={60}
+                    value={propertyData.reraPermitNumber}
+                    onChangeText={(v) => onFieldChange('reraPermitNumber', v)}
+                  />
+                </View>
+              </View>
+              <View style={s.halfInput}>
+                <Text style={s.label}>Trakheesi QR URL</Text>
+                <View style={s.inputWrapper}>
+                  <TextInput
+                    style={s.input}
+                    placeholder="https://..."
+                    placeholderTextColor="#9CA3AF"
+                    autoCapitalize="none"
+                    keyboardType="url"
+                    maxLength={500}
+                    value={propertyData.trakheesiQrUrl}
+                    onChangeText={(v) => onFieldChange('trakheesiQrUrl', v)}
+                  />
+                </View>
+              </View>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* ── FACING DIRECTION (Separate from Property Views) ── */}
       <View style={s.facingBlock}>
-        <View style={s.facingHeader}>
+        <View style={s.blockTitleRow}>
           <Compass size={15} color="#2D6A4F" />
-          <Text style={[s.label, { marginBottom: 0 }]}>Facing Direction</Text>
+          <Text style={[s.label, { marginBottom: 0 }]}>Facing Direction (Optional)</Text>
         </View>
         <View style={[s.chipWrap, { marginTop: 8 }]}>
           {FACING_OPTIONS.map((dir) => {
@@ -519,15 +890,75 @@ export default function PropertySpecificationsSection({ propertyData, onFieldCha
           })}
         </View>
       </View>
+
+      {/* ── SCENIC PROPERTY VIEWS (Multi-select from GET /api/properties/views) ── */}
+      {viewOptions.length > 0 && typeof onToggleView === 'function' && (
+        <View style={s.facingBlock}>
+          <View style={s.blockTitleRow}>
+            <Eye size={15} color="#2D6A4F" />
+            <Text style={[s.label, { marginBottom: 0 }]}>
+              Property Views (Multi-select, Optional)
+            </Text>
+          </View>
+          <View style={[s.chipWrap, { marginTop: 8 }]}>
+            {viewOptions.map((viewOpt) => {
+              const vid = Number(viewOpt.id);
+              const active = (propertyData.viewIds || []).map(Number).includes(vid);
+              return (
+                <TouchableOpacity
+                  key={vid}
+                  activeOpacity={0.75}
+                  style={[s.chip, active && s.chipActive]}
+                  onPress={() => onToggleView(vid)}
+                >
+                  <Text style={[s.chipText, active && s.chipTextActive]}>
+                    {viewOpt.label}
+                  </Text>
+                  {active && <Check size={13} color="#2D6A4F" strokeWidth={2.8} />}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {/* ── DYNAMIC UAE AMENITIES BY TYPE & SUBTYPE ── */}
+      {dynamicAmenities.length > 0 && typeof onToggleAmenity === 'function' && (
+        <View style={s.facingBlock}>
+          <View style={s.blockTitleRow}>
+            <Sparkles size={15} color="#2D6A4F" />
+            <Text style={[s.label, { marginBottom: 0 }]}>
+              Amenities ({(propertyData.amenities || []).length} selected)
+            </Text>
+          </View>
+          <View style={[s.chipWrap, { marginTop: 8 }]}>
+            {dynamicAmenities.map((item) => {
+              const active = (propertyData.amenities || []).includes(item.id);
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  activeOpacity={0.75}
+                  style={[s.chip, active && s.chipActive]}
+                  onPress={() => onToggleAmenity(item.id)}
+                >
+                  <Text style={[s.chipText, active && s.chipTextActive]}>{item.label}</Text>
+                  {active && <Check size={13} color="#2D6A4F" strokeWidth={2.8} />}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      )}
     </View>
   );
 }
 
 const s = StyleSheet.create({
   section: {
-    padding: 20,
-    borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
+    marginBottom: 24,
+    paddingBottom: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -539,9 +970,9 @@ const s = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: '#E8F5ED',
-    justifyContent: 'center',
+    backgroundColor: '#E8F5E9',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   sectionTitle: {
     fontSize: 17,
@@ -554,49 +985,66 @@ const s = StyleSheet.create({
     marginTop: 2,
   },
   subBlock: {
-    marginBottom: 4,
+    marginBottom: 10,
+  },
+  subtypeCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginTop: 4,
+    marginBottom: 8,
   },
   groupHeading: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
-    color: '#2D6A4F',
+    color: '#1F2937',
+    marginBottom: 10,
     marginTop: 4,
-    marginBottom: 12,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
+  },
+  blockTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 8,
+  },
+  groupHeadingInline: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#1F2937',
   },
   inputGroup: {
     marginBottom: 14,
   },
   label: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '600',
     color: '#374151',
     marginBottom: 8,
   },
+  inputWrapper: {
+    backgroundColor: '#F9FAFB',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    paddingHorizontal: 14,
+    height: 48,
+    justifyContent: 'center',
+  },
+  input: {
+    fontSize: 15,
+    color: '#111827',
+    paddingVertical: 0,
+  },
   rowInputs: {
     flexDirection: 'row',
     gap: 12,
-    marginBottom: 14,
+    marginBottom: 4,
   },
   halfInput: {
     flex: 1,
-  },
-  inputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1.5,
-    borderColor: '#E5E7EB',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
-  },
-  input: {
-    flex: 1,
-    fontSize: 14,
-    color: '#111827',
-    fontWeight: '500',
+    marginBottom: 10,
   },
   chipWrap: {
     flexDirection: 'row',
@@ -607,16 +1055,16 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 13,
+    paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 10,
+    backgroundColor: '#F9FAFB',
     borderWidth: 1.5,
     borderColor: '#E5E7EB',
-    backgroundColor: '#F9FAFB',
   },
   chipActive: {
+    backgroundColor: '#ECFDF5',
     borderColor: '#2D6A4F',
-    backgroundColor: '#E8F5ED',
   },
   chipText: {
     fontSize: 13,
@@ -624,7 +1072,7 @@ const s = StyleSheet.create({
     color: '#4B5563',
   },
   chipTextActive: {
-    color: '#1B5E3B',
+    color: '#2D6A4F',
     fontWeight: '700',
   },
   toggleRow: {
@@ -633,52 +1081,52 @@ const s = StyleSheet.create({
   },
   toggleBtn: {
     flex: 1,
-    height: 44,
+    height: 42,
     borderRadius: 10,
     borderWidth: 1.5,
     borderColor: '#E5E7EB',
     backgroundColor: '#F9FAFB',
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   toggleBtnActive: {
     borderColor: '#2D6A4F',
-    backgroundColor: '#E8F5ED',
+    backgroundColor: '#ECFDF5',
   },
   toggleText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '600',
     color: '#4B5563',
   },
   toggleTextActive: {
-    color: '#1B5E3B',
+    color: '#2D6A4F',
     fontWeight: '700',
   },
   countRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexWrap: 'wrap',
   },
   countPresets: {
     flexDirection: 'row',
+    gap: 6,
     flexWrap: 'wrap',
-    gap: 7,
-    flex: 1,
   },
   countPill: {
     minWidth: 40,
-    height: 42,
+    height: 40,
+    paddingHorizontal: 12,
     borderRadius: 10,
     borderWidth: 1.5,
     borderColor: '#E5E7EB',
     backgroundColor: '#F9FAFB',
-    justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 10,
+    justifyContent: 'center',
   },
   countPillActive: {
     borderColor: '#2D6A4F',
-    backgroundColor: '#E8F5ED',
+    backgroundColor: '#ECFDF5',
   },
   countPillTxt: {
     fontSize: 14,
@@ -686,14 +1134,15 @@ const s = StyleSheet.create({
     color: '#4B5563',
   },
   countPillTxtActive: {
-    color: '#1B5E3B',
+    color: '#2D6A4F',
     fontWeight: '800',
   },
   countInputWrap: {
-    width: 72,
-    height: 42,
+    flex: 1,
+    minWidth: 72,
+    height: 40,
     borderRadius: 10,
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: '#E5E7EB',
     backgroundColor: '#F9FAFB',
     paddingHorizontal: 10,
@@ -702,15 +1151,10 @@ const s = StyleSheet.create({
   countInput: {
     fontSize: 14,
     color: '#111827',
-    fontWeight: '600',
-    textAlign: 'center',
+    paddingVertical: 0,
   },
   facingBlock: {
-    marginTop: 4,
-  },
-  facingHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    marginTop: 8,
+    marginBottom: 8,
   },
 });

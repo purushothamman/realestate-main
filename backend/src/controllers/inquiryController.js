@@ -12,6 +12,16 @@ exports.createInquiry = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Property ID is required' });
         }
 
+        if (req.body.offer_amount !== undefined && req.body.offer_amount !== null && req.body.offer_amount !== '') {
+            const parsedOffer = toNumericPrice(req.body.offer_amount);
+            if (parsedOffer === null || parsedOffer <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'offer_amount must be a positive number without currency symbols or text',
+                });
+            }
+        }
+
         // Get property and check if it was uploaded by an agent on behalf of a builder
         const [propertyData] = await pool.query(
             `SELECT p.id, p.title, p.price, p.currency_code, p.listing_type, p.rental_period,

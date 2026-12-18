@@ -22,19 +22,13 @@ import * as ImagePicker from 'expo-image-picker';
 import {
     ArrowLeft,
     Building2,
-    MapPin,
     DollarSign,
     Image as ImageIcon,
     Camera,
     Home,
     X,
     Check,
-    Wifi,
-    Car,
-    Dumbbell,
     Trees,
-    ShieldCheck,
-    Droplets,
     Sparkles,
     CheckCircle2,
 } from 'lucide-react-native';
@@ -42,33 +36,27 @@ import {
 const { width } = Dimensions.get('window');
 
 import { API_BASE_URL, uploadFile } from '../../../utils/api';
+import UaeLocationPricingSection from '../components/UaeLocationPricingSection';
 import PropertySpecificationsSection from '../components/PropertySpecificationsSection';
 import {
-    INITIAL_SPEC_FIELDS,
+    INITIAL_UAE_FORM_STATE,
     DEFAULT_PROPERTY_TYPE_MAP,
+    FALLBACK_VIEW_OPTIONS,
     clearIrrelevantFieldsForType,
+    clearIrrelevantFieldsForCommercialSubtype,
+    handleListingStatusChange,
+    handleCompletionStatusChange,
+    handleStudioChange,
     validateAndBuildPropertyPayload,
-    sanitizeDecimalInput,
 } from '../utils/propertyFormUtils';
 
 
 const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
     const [propertyData, setPropertyData] = useState({
-        title: '',
-        propertyType: '',
-        status: 'sale',
-        city: '',
-        state: '',
-        pincode: '',
-        address: '',
-        price: '',
-        area: '',
-        description: '',
-        amenities: [],
-        images: [],
-        ...INITIAL_SPEC_FIELDS,
+        ...INITIAL_UAE_FORM_STATE,
     });
     const [propertyTypeMap, setPropertyTypeMap] = useState(DEFAULT_PROPERTY_TYPE_MAP);
+    const [viewOptions, setViewOptions] = useState(FALLBACK_VIEW_OPTIONS);
 
     const [uploadedImages, setUploadedImages] = useState([]);
 
@@ -87,12 +75,6 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
     // - 'approval': current flow (blocked until builder approves)
     // - 'hiringBuilder': auto-approve if this builder has formally hired the agent
     const [uploadMode, setUploadMode] = useState('approval');
-
-    // City Autocomplete States
-    const [cityQuery, setCityQuery] = useState('');
-    const [citySuggestions, setCitySuggestions] = useState([]);
-    const [showSuggestions, setShowSuggestions] = useState(false);
-    const cityDebounceRef = useRef(null);
 
     // Animation values
     const headerAnim = useRef(new Animated.Value(0)).current;
@@ -159,13 +141,6 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
         ).start();
     }, []);
 
-    // Cleanup city debounce on unmount
-    useEffect(() => {
-        return () => {
-            if (cityDebounceRef.current) clearTimeout(cityDebounceRef.current);
-        };
-    }, []);
-
     useEffect(() => {
         const fetchBuilders = async () => {
             try {
@@ -197,23 +172,30 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
         fetchBuilders();
     }, []);
 
-    // Fetch live property_types IDs from backend (falls back to DEFAULT_PROPERTY_TYPE_MAP)
+    // Fetch live property_types IDs & UAE property view options from backend
     useEffect(() => {
         (async () => {
             try {
-                const resp = await fetch(`${API_BASE_URL}/properties/types`);
-                const data = await resp.json();
-                if (resp.ok && data?.success && Array.isArray(data.propertyTypes)) {
+                const [typesResp, viewsResp] = await Promise.all([
+                    fetch(`${API_BASE_URL}/properties/types`),
+                    fetch(`${API_BASE_URL}/properties/views`),
+                ]);
+                const typesData = await typesResp.json();
+                if (typesResp.ok && typesData?.success && Array.isArray(typesData.propertyTypes)) {
                     const map = { ...DEFAULT_PROPERTY_TYPE_MAP };
-                    data.propertyTypes.forEach((pt) => {
+                    typesData.propertyTypes.forEach((pt) => {
                         if (pt?.name && pt?.id) {
                             map[String(pt.name).trim().toLowerCase()] = Number(pt.id);
                         }
                     });
                     setPropertyTypeMap(map);
                 }
+                const viewsData = await viewsResp.json();
+                if (viewsResp.ok && viewsData?.success && Array.isArray(viewsData.views) && viewsData.views.length > 0) {
+                    setViewOptions(viewsData.views);
+                }
             } catch (e) {
-                // Keep default map fallback
+                // Keep default fallback maps
             }
         })();
     }, []);
@@ -255,15 +237,6 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
         { id: 'villa', label: 'Villa', icon: Home },
         { id: 'plot', label: 'Plot', icon: Trees },
         { id: 'commercial', label: 'Commercial', icon: Building2 },
-    ];
-
-    const amenitiesList = [
-        { id: 'wifi', label: 'WiFi', icon: Wifi },
-        { id: 'parking', label: 'Parking', icon: Car },
-        { id: 'gym', label: 'Gym', icon: Dumbbell },
-        { id: 'garden', label: 'Garden', icon: Trees },
-        { id: 'security', label: '24/7 Security', icon: ShieldCheck },
-        { id: 'pool', label: 'Swimming Pool', icon: Droplets },
     ];
 
     const uploadImageToServer = async (asset, token) => {
@@ -369,22 +342,6 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
     };
 
     const toggleAmenity = (amenityId) => {
-        const scaleAnim = new Animated.Value(1);
-        Animated.sequence([
-            Animated.spring(scaleAnim, {
-                toValue: 1.1,
-                tension: 100,
-                friction: 3,
-                useNativeDriver: true,
-            }),
-            Animated.spring(scaleAnim, {
-                toValue: 1,
-                tension: 100,
-                friction: 3,
-                useNativeDriver: true,
-            }),
-        ]).start();
-
         setPropertyData((prev) => ({
             ...prev,
             amenities: prev.amenities.includes(amenityId)
@@ -393,65 +350,44 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
         }));
     };
 
+    const toggleView = (viewId) => {
+        const vid = Number(viewId);
+        setPropertyData((prev) => {
+            const current = (prev.viewIds || []).map(Number);
+            const exists = current.includes(vid);
+            return {
+                ...prev,
+                viewIds: exists ? current.filter((id) => id !== vid) : [...current, vid],
+            };
+        });
+    };
+
     const handleInputChange = (field, value) => {
         if (field === 'propertyType') {
             setPropertyData((prev) => clearIrrelevantFieldsForType(prev, value));
             return;
         }
-        setPropertyData((prev) => ({ ...prev, [field]: value }));
-    };
-
-    const fetchCitySuggestions = async (text) => {
-        if (text.length < 2) {
-            setCitySuggestions([]);
-            setShowSuggestions(false);
+        if (field === 'commercialSubtype') {
+            setPropertyData((prev) => clearIrrelevantFieldsForCommercialSubtype(prev, value));
             return;
         }
-
-        try {
-            const response = await fetch(
-                `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(text)}&format=json&addressdetails=1&limit=5`,
-                {
-                    headers: {
-                        'User-Agent': 'EstateHub/1.0',
-                    },
-                }
-            );
-            const data = await response.json();
-            setCitySuggestions(data);
-            setShowSuggestions(data.length > 0);
-        } catch (error) {
-            console.error('Error fetching cities:', error);
+        if (field === 'status') {
+            setPropertyData((prev) => handleListingStatusChange(prev, value));
+            return;
         }
-    };
-
-    const handleCityQueryChange = (text) => {
-        setCityQuery(text);
-        if (cityDebounceRef.current) clearTimeout(cityDebounceRef.current);
-        cityDebounceRef.current = setTimeout(() => {
-            fetchCitySuggestions(text);
-        }, 400);
-    };
-
-    const handleCitySuggestionSelect = (item) => {
-        const addr = item.address || {};
-        const city = addr.city || addr.town || addr.village || addr.county || '';
-        const state = addr.state || '';
-
-        setPropertyData(prev => ({
-            ...prev,
-            city: city,
-            state: state
-        }));
-        setCityQuery(`${city}${city && state ? ', ' : ''}${state}`);
-        setShowSuggestions(false);
+        if (field === 'completionStatus') {
+            setPropertyData((prev) => handleCompletionStatusChange(prev, value));
+            return;
+        }
+        if (field === 'isStudio') {
+            setPropertyData((prev) => handleStudioChange(prev, value));
+            return;
+        }
+        setPropertyData((prev) => ({ ...prev, [field]: value }));
     };
 
     const handlePublish = async () => {
         try {
-            // Use typed city text as fallback if user didn't pick from dropdown
-            const effectiveCity = propertyData.city || cityQuery.trim();
-
             // Determine builder to use
             const activeBuilder = uploadMode === 'hiringBuilder' ? selectedHiredBuilder : selectedBuilder;
 
@@ -466,11 +402,8 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
 
             const { payload, error, errorTitle } = validateAndBuildPropertyPayload({
                 propertyData,
-                effectiveCity,
                 uploadedImages,
                 propertyTypeMap,
-                defaultState: 'Maharashtra',
-                defaultPincode: '400001',
                 extraFields: {
                     builder_id: activeBuilder.id,
                     // When uploadMode is 'hiringBuilder', backend will auto-approve
@@ -955,198 +888,33 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                         </View>
                     </Animated.View>
 
-                    {/* Location Details */}
+                    {/* UAE Location & Pricing */}
                     <Animated.View
-                        style={[
-                            styles.section,
-                            styles.sectionBorder,
-                            {
-                                opacity: sectionAnims[1],
-                                transform: [
-                                    {
-                                        translateX: sectionAnims[1].interpolate({
-                                            inputRange: [0, 1],
-                                            outputRange: [-20, 0],
-                                        }),
-                                    },
-                                ],
-                            },
-                        ]}
+                        style={{
+                            opacity: sectionAnims[1],
+                            transform: [
+                                {
+                                    translateX: sectionAnims[1].interpolate({
+                                        inputRange: [0, 1],
+                                        outputRange: [-20, 0],
+                                    }),
+                                },
+                            ],
+                        }}
                     >
-                        <View style={styles.sectionHeader}>
-                            <View style={[styles.sectionIconBox, { backgroundColor: '#EFF6FF' }]}>
-                                <MapPin color="#3B82F6" size={20} />
-                            </View>
-                            <Text style={styles.sectionTitle}>Location Details</Text>
-                        </View>
-
-                        <View style={[styles.inputGroup, { zIndex: showSuggestions ? 1000 : 1 }]}>
-                            <Text style={styles.label}>City / Area *</Text>
-                            <View style={styles.autocompleteWrapper}>
-                                <View style={styles.inputWrapper}>
-                                    <TextInput
-                                        style={styles.input}
-                                        placeholder="Type to search city..."
-                                        placeholderTextColor="#9CA3AF"
-                                        value={cityQuery}
-                                        onChangeText={handleCityQueryChange}
-                                        onFocus={() => citySuggestions.length > 0 && setShowSuggestions(true)}
-                                    />
-                                    {cityQuery.length > 0 ? (
-                                        <TouchableOpacity
-                                            onPress={() => {
-                                                setCityQuery('');
-                                                setCitySuggestions([]);
-                                                setShowSuggestions(false);
-                                                setPropertyData(prev => ({ ...prev, city: '', state: '' }));
-                                            }}
-                                            style={{ marginRight: 8 }}
-                                        >
-                                            <X color="#9CA3AF" size={16} />
-                                        </TouchableOpacity>
-                                    ) : null}
-                                    <MapPin color="#9CA3AF" size={18} />
-                                </View>
-                                {showSuggestions && (
-                                    <View style={styles.suggestionDropdown}>
-                                        <ScrollView
-                                            nestedScrollEnabled={true}
-                                            style={styles.suggestionScroll}
-                                            showsVerticalScrollIndicator={true}
-                                        >
-                                            {citySuggestions.map((item, index) => {
-                                                const addr = item.address || {};
-                                                const city = addr.city || addr.town || addr.village || addr.county || '';
-                                                const state = addr.state || '';
-                                                const label = [city, state].filter(Boolean).join(', ');
-                                                const country = addr.country || '';
-                                                return (
-                                                    <TouchableOpacity
-                                                        key={index}
-                                                        style={[
-                                                            styles.suggestionItem,
-                                                            index < citySuggestions.length - 1 && styles.suggestionBorder
-                                                        ]}
-                                                        onPress={() => handleCitySuggestionSelect(item)}
-                                                        activeOpacity={0.7}
-                                                    >
-                                                        <MapPin color="#3B82F6" size={14} style={{ marginRight: 8 }} />
-                                                        <View style={{ flex: 1 }}>
-                                                            <Text style={styles.suggestionLabel}>{label}</Text>
-                                                            {country ? <Text style={styles.suggestionCountry}>{country}</Text> : null}
-                                                        </View>
-                                                    </TouchableOpacity>
-                                                );
-                                            })}
-                                        </ScrollView>
-                                    </View>
-                                )}
-                            </View>
-                        </View>
-
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Address *</Text>
-                            <View style={styles.inputWrapper}>
-                                <TextInput
-                                    style={styles.input}
-                                    placeholder="e.g., 123 Main Street"
-                                    placeholderTextColor="#9CA3AF"
-                                    value={propertyData.address}
-                                    onChangeText={(value) => handleInputChange('address', value)}
-                                />
-                            </View>
-                        </View>
-
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Pincode *</Text>
-                            <View style={styles.inputWrapper}>
-                                <TextInput
-                                    style={styles.input}
-                                    placeholder="e.g., 400001"
-                                    placeholderTextColor="#9CA3AF"
-                                    keyboardType="numeric"
-                                    value={propertyData.pincode}
-                                    onChangeText={(value) => handleInputChange('pincode', value)}
-                                />
-                            </View>
-                        </View>
+                        <UaeLocationPricingSection
+                            propertyData={propertyData}
+                            onFieldChange={handleInputChange}
+                        />
                     </Animated.View>
 
-                    {/* Pricing & Size */}
-                    <Animated.View
-                        style={[
-                            styles.section,
-                            styles.sectionBorder,
-                            {
-                                opacity: sectionAnims[2],
-                                transform: [
-                                    {
-                                        translateX: sectionAnims[2].interpolate({
-                                            inputRange: [0, 1],
-                                            outputRange: [-20, 0],
-                                        }),
-                                    },
-                                ],
-                            },
-                        ]}
-                    >
-                        <View style={styles.sectionHeader}>
-                            <View style={[styles.sectionIconBox, { backgroundColor: '#FEF3C7' }]}>
-                                <DollarSign color="#F59E0B" size={20} />
-                            </View>
-                            <Text style={styles.sectionTitle}>
-                                {propertyData.propertyType === 'plot' ? 'Pricing' : 'Pricing & Size'}
-                            </Text>
-                        </View>
-
-                        <View style={styles.rowInputs}>
-                            <View style={styles.halfInput}>
-                                <Text style={styles.label}>
-                                    Price * {propertyData.status === 'rent' ? '(per month)' : ''}
-                                </Text>
-                                <View
-                                    style={[
-                                        styles.priceInputWrapper,
-                                    ]}
-                                >
-                                    <Text style={styles.priceSymbol}>₹</Text>
-                                    <TextInput
-                                        style={styles.priceInputField}
-                                        placeholder="2450000"
-                                        placeholderTextColor="#9CA3AF"
-                                        keyboardType="numeric"
-                                        value={propertyData.price}
-                                        onChangeText={(value) => handleInputChange('price', sanitizeDecimalInput(value))}
-                                    />
-                                </View>
-                            </View>
-
-                            {propertyData.propertyType !== 'plot' && (
-                                <View style={styles.halfInput}>
-                                    <Text style={styles.label}>Area (sq ft)</Text>
-                                    <View
-                                        style={[
-                                            styles.inputWrapper,
-                                        ]}
-                                    >
-                                        <TextInput
-                                            style={styles.input}
-                                            placeholder="e.g., 1800"
-                                            placeholderTextColor="#9CA3AF"
-                                            keyboardType="numeric"
-                                            value={propertyData.area}
-                                            onChangeText={(value) => handleInputChange('area', sanitizeDecimalInput(value))}
-                                        />
-                                    </View>
-                                </View>
-                            )}
-                        </View>
-                    </Animated.View>
-
-                    {/* Common & Property-Type-Specific Specifications */}
+                    {/* Common, Property-Type-Specific Specs, Views & Dynamic Amenities */}
                     <PropertySpecificationsSection
                         propertyData={propertyData}
                         onFieldChange={handleInputChange}
+                        onToggleAmenity={toggleAmenity}
+                        onToggleView={toggleView}
+                        viewOptions={viewOptions}
                     />
 
                     {/* Property Images */}
@@ -1256,7 +1024,7 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                             >
                                 <TextInput
                                     style={styles.textArea}
-                                    placeholder="Describe your property, key features, nearby amenities..."
+                                    placeholder="Describe your UAE property, views, community highlights..."
                                     placeholderTextColor="#9CA3AF"
                                     multiline
                                     numberOfLines={4}
@@ -1264,44 +1032,6 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                                     value={propertyData.description}
                                     onChangeText={(value) => handleInputChange('description', value)}
                                 />
-                            </View>
-                        </View>
-
-                        <View style={styles.inputGroup}>
-                            <Text style={styles.label}>Amenities (Optional)</Text>
-                            <View style={styles.amenitiesGrid}>
-                                {amenitiesList.map((amenity) => {
-                                    const Icon = amenity.icon;
-                                    const isSelected = propertyData.amenities.includes(amenity.id);
-                                    return (
-                                        <TouchableOpacity
-                                            key={amenity.id}
-                                            onPress={() => toggleAmenity(amenity.id)}
-                                            style={[
-                                                styles.amenityButton,
-                                                isSelected && styles.amenityButtonActive,
-                                            ]}
-                                            activeOpacity={0.7}
-                                        >
-                                            <Icon
-                                                color={isSelected ? '#2D6A4F' : '#6B7280'}
-                                                size={16}
-                                                strokeWidth={2.5}
-                                            />
-                                            <Text
-                                                style={[
-                                                    styles.amenityText,
-                                                    isSelected && styles.amenityTextActive,
-                                                ]}
-                                            >
-                                                {amenity.label}
-                                            </Text>
-                                            {isSelected && (
-                                                <Check color="#2D6A4F" size={14} strokeWidth={3} />
-                                            )}
-                                        </TouchableOpacity>
-                                    );
-                                })}
                             </View>
                         </View>
                     </Animated.View>

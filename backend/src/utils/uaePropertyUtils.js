@@ -310,7 +310,13 @@ function parseOptionalMakani(raw) {
 
 function toNumericPrice(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
-  const num = typeof raw === 'number' ? raw : Number(String(raw).replace(/,/g, '').trim());
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/,/g, '').trim();
+  if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
+  const num = Number(cleaned);
   return Number.isFinite(num) ? num : null;
 }
 
@@ -528,6 +534,22 @@ function parseAndValidatePropertyFields(body = {}, context = {}) {
     return {
       error: `number_of_cheques must be one of: ${VALID_CHEQUE_COUNTS.join(', ')}`,
     };
+  }
+
+  // Enforce UAE launch currency rule:
+  // - New properties must use AED (reject explicit INR or other non-AED currency on create).
+  // - Existing legacy INR properties retain INR on update; AED properties cannot be switched to INR.
+  if (!isUpdate) {
+    if (checks.currency_code.present && checks.currency_code.value !== null && checks.currency_code.value !== 'AED') {
+      return { error: "New properties must use currency_code 'AED'" };
+    }
+  } else if (
+    checks.currency_code.present &&
+    checks.currency_code.value === 'INR' &&
+    existingRow &&
+    existingRow.currency_code !== 'INR'
+  ) {
+    return { error: "Cannot change an AED property's currency_code to 'INR'" };
   }
 
   // Compute effective values (merging incoming fields over existingRow on partial updates)
