@@ -14,6 +14,8 @@ import ProfileScreen from './modules/user/screens/ProfileScreen';
 import EditScreen from './modules/user/screens/EditScreen';
 import PropertyDetailScreen from './modules/property/screens/PropertyDetailScreen';
 import SearchResultsScreen from './modules/property/screens/SearchResultsScreen';
+import FilterScreen from './modules/property/screens/FilterScreen';
+import { INITIAL_SEARCH_FILTERS } from './modules/property/utils/propertySearchUtils';
 import AllPropertiesScreen from './modules/property/screens/AllPropertiesScreen';
 import ExploreProperties from './modules/property/screens/ExploreProperties';
 import BuilderDashboard from './modules/builder/screens/BuilderDashboard';
@@ -62,6 +64,7 @@ export default function App() {
   const [selectedProperty, setSelectedProperty] = useState(null);
   const [selectedRequestId, setSelectedRequestId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchFilters, setSearchFilters] = useState(INITIAL_SEARCH_FILTERS);
   const [messageCount, setMessageCount] = useState(0);
 
   const [reportPropertyData, setReportPropertyData] = useState(null);
@@ -227,6 +230,7 @@ export default function App() {
       setScheduleViewingData(null);
       setVirtualTourData(null);
       setOwnerProfileData(null);
+      setSearchFilters(INITIAL_SEARCH_FILTERS);
     } catch (e) {
       console.error('Error during logout:', e);
     }
@@ -643,8 +647,24 @@ export default function App() {
           <SearchResultsScreen
             navigation={navigation}
             searchQuery={searchQuery}
+            filters={searchFilters}
+            onFiltersChange={setSearchFilters}
+            onOpenFilters={() => navigateTo('filter')}
             onBack={goBack}
             onPropertyClick={(property) => navigateTo('propertyDetail', { property })}
+          />
+        );
+
+      case 'filter':
+        return (
+          <FilterScreen
+            navigation={navigation}
+            initialFilters={searchFilters}
+            onBack={goBack}
+            onApplyFilters={(nextFilters) => {
+              setSearchFilters(nextFilters);
+              goBack();
+            }}
           />
         );
 
