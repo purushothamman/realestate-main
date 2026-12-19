@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const { toNumericPrice, formatNotificationAmount, EMIRATE_LABELS } = require('../utils/uaePropertyUtils');
+const { markUserInterestProfileStale } = require('../services/behaviourAnalysisService');
 
 // Create Inquiry
 exports.createInquiry = async (req, res) => {
@@ -82,6 +83,8 @@ exports.createInquiry = async (req, res) => {
             'INSERT INTO inquiries (property_id, user_id, builder_id, initial_message, status) VALUES (?, ?, ?, ?, "pending")',
             [property_id, userId, recipientId, initial_message || 'I am interested in this property']
         );
+
+        await markUserInterestProfileStale(userId);
 
         const inquiryId = result.insertId;
 

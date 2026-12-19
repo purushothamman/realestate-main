@@ -45,6 +45,7 @@ import {
   buildPropertyFilterQueryString,
   getActiveFilterChips,
   countActiveFilters,
+  trackSearchActivity,
 } from '../utils/propertySearchUtils';
 
 const BRAND_GREEN = '#2D6A4F';
@@ -56,6 +57,8 @@ export default function SearchResultsScreen({
   searchQuery: initialQuery = '',
   filters: externalFilters,
   onFiltersChange,
+  pendingSearchTrack = null,
+  onConsumeSearchTrack,
   onOpenFilters,
   onPropertyClick,
   onBack,
@@ -113,7 +116,14 @@ export default function SearchResultsScreen({
     );
   }, [initialQuery, setFilters]);
 
-  const [authToken, setAuthToken] = useState(null);
+  const authTokenRef = useRef(null);
+  const localSubmissionRef = useRef(null);
+  const trackedIdsRef = useRef(new Set());
+  const pendingTrackRef = useRef(pendingSearchTrack);
+  useEffect(() => {
+    pendingTrackRef.current = pendingSearchTrack;
+  }, [pendingSearchTrack]);
+
   const [viewOptions, setViewOptions] = useState(FALLBACK_VIEW_OPTIONS);
   const [locationInput, setLocationInput] = useState(
     () =>
@@ -144,7 +154,7 @@ export default function SearchResultsScreen({
     (async () => {
       try {
         const token = await AsyncStorage.getItem('authToken');
-        if (!cancelled) setAuthToken(token);
+        if (!cancelled) authTokenRef.current = token;
       } catch {
         // ignore
       }
@@ -186,7 +196,8 @@ export default function SearchResultsScreen({
 
       try {
         const qs = buildPropertyFilterQueryString(filters, { limit: PAGE_SIZE, offset });
-        const token = authToken || (await AsyncStorage.getItem('authToken'));
+        const token = authTokenRef.current || (await AsyncStorage.getItem('authToken'));
+        authTokenRef.current = token;
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
         const res = await fetch(`${API_BASE_URL}/properties?${qs}`, { headers });
         const data = await res.json();
@@ -199,6 +210,30 @@ export default function SearchResultsScreen({
         const list = Array.isArray(data.properties) ? data.properties : [];
         setProperties((prev) => (append ? [...prev, ...list] : list));
         setHasMore(list.length === PAGE_SIZE);
+
+        // Track ONLY explicit submitted searches / applied filters (never pagination or passive loads)
+        if (!append && offset === 0) {
+          const candidate = localSubmissionRef.current || pendingTrackRef.current;
+          if (candidate && candidate.id && !trackedIdsRef.current.has(candidate.id)) {
+            trackedIdsRef.current.add(candidate.id);
+            if (localSubmissionRef.current?.id === candidate.id) {
+              localSubmissionRef.current = null;
+            }
+            if (pendingTrackRef.current?.id === candidate.id) {
+              onConsumeSearchTrack?.(candidate.id);
+            }
+            if (token) {
+              trackSearchActivity({
+                apiBaseUrl: API_BASE_URL,
+                token,
+                filters,
+                searchQuery: candidate.searchQuery || '',
+                resultCount: list.length,
+                source: candidate.source || 'filter',
+              });
+            }
+          }
+        }
       } catch (e) {
         if (seq !== fetchSeqRef.current) return;
         if (!append) setProperties([]);
@@ -211,7 +246,7 @@ export default function SearchResultsScreen({
         }
       }
     },
-    [filters, authToken]
+    [filters, onConsumeSearchTrack]
   );
 
   useEffect(() => {
@@ -230,6 +265,11 @@ export default function SearchResultsScreen({
 
   const handleSuggestionSelect = (item) => {
     setShowSuggestions(false);
+    localSubmissionRef.current = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      searchQuery: item.label,
+      source: 'suggestion',
+    };
     if (item.type === 'emirate') {
       setLocationInput(item.label);
       setFilters((prev) => handleEmirateChange(prev, item.emirate));
@@ -249,18 +289,31 @@ export default function SearchResultsScreen({
     setShowSuggestions(false);
     const text = locationInput.trim();
     if (!text) {
+      localSubmissionRef.current = null;
       setFilters((prev) => ({ ...prev, emirate: '', community: '', legacyCity: '' }));
       return;
     }
+    const prevKey = queryKey;
+    localSubmissionRef.current = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      searchQuery: text,
+      source: 'search_bar',
+    };
     if (filters.currencyCode === 'INR') {
-      setFilters((prev) => ({ ...prev, legacyCity: text }));
+      const next = { ...filters, legacyCity: text };
+      setFilters(next);
+      if (buildPropertyFilterQueryString(next, { limit: PAGE_SIZE, offset: 0 }) === prevKey) {
+        fetchProperties({ offset: 0, append: false });
+      }
       return;
     }
     const matchedEmirate = matchEmirateSlug(text);
-    if (matchedEmirate) {
-      setFilters((prev) => handleEmirateChange(prev, matchedEmirate));
-    } else {
-      setFilters((prev) => ({ ...prev, community: text }));
+    const next = matchedEmirate
+      ? handleEmirateChange(filters, matchedEmirate)
+      : { ...filters, community: text };
+    setFilters(next);
+    if (buildPropertyFilterQueryString(next, { limit: PAGE_SIZE, offset: 0 }) === prevKey) {
+      fetchProperties({ offset: 0, append: false });
     }
   };
 

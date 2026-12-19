@@ -41,6 +41,7 @@ import {
   Award,
   TrendingUp,
   Settings,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -79,6 +80,7 @@ const AnimatedStatBox = ({ number, label, color, delay = 0 }) => {
 const ProfileScreen = ({
   onEditProfile = () => { },
   onMyProperties = () => { },
+  onMyPreferences,
   onNotifications = () => { },
   onHelpSupport = () => { },
   onLogout = () => { },
@@ -279,6 +281,19 @@ const ProfileScreen = ({
         },
       }]
       : []),
+    {
+      icon: SlidersHorizontal,
+      label: 'My Preferences',
+      value: null,
+      color: '#2D6A4F',
+      action: () => {
+        if (typeof onMyPreferences === 'function') {
+          onMyPreferences();
+        } else {
+          navigation?.navigate?.('myPreferences');
+        }
+      },
+    },
     {
       icon: Home,
       label: 'My Properties',

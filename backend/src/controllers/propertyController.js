@@ -20,6 +20,7 @@ const {
     resolveAndValidateViewIds,
     parseViewsJson,
 } = require("../utils/uaePropertyUtils");
+const { markUserInterestProfileStale } = require("../services/behaviourAnalysisService");
 
 const VIEWS_SUBQUERY = `(
     SELECT JSON_ARRAYAGG(JSON_OBJECT('id', pvo.id, 'slug', pvo.slug, 'label', pvo.label))
@@ -1700,6 +1701,10 @@ exports.addPropertyView = async (req, res) => {
             [userId, propertyId]
         );
 
+        if (userId) {
+            await markUserInterestProfileStale(userId);
+        }
+
         res.json({ success: true });
 
     } catch (error) {
@@ -2487,6 +2492,7 @@ exports.toggleFavorite = async (req, res) => {
         if (favCheck.length > 0) {
             // Already favorited, so remove it
             await pool.query("DELETE FROM favorites WHERE user_id = ? AND property_id = ?", [userId, propertyId]);
+            await markUserInterestProfileStale(userId);
             return res.json({
                 success: true,
                 message: "Property removed from favorites",
@@ -2495,6 +2501,7 @@ exports.toggleFavorite = async (req, res) => {
         } else {
             // Not favorited, so add it
             await pool.query("INSERT INTO favorites (user_id, property_id) VALUES (?, ?)", [userId, propertyId]);
+            await markUserInterestProfileStale(userId);
             return res.json({
                 success: true,
                 message: "Property added to favorites",

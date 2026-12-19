@@ -674,3 +674,178 @@ export function countActiveFilters(filters = INITIAL_SEARCH_FILTERS) {
   if (Array.isArray(f.viewIds) && f.viewIds.length > 0) count += f.viewIds.length;
   return count;
 }
+
+/**
+ * Builds the backend payload for `POST /api/recommendations/activity/search`
+ * from the applied search/filter state and actual returned result count.
+ * Returns null if no search text or filter criterion is active.
+ */
+export function buildSearchActivityPayload(
+  filters = INITIAL_SEARCH_FILTERS,
+  { searchQuery = '', resultCount = 0, source = 'filter' } = {}
+) {
+  const f = { ...INITIAL_SEARCH_FILTERS, ...(filters || {}) };
+  const trimmedQuery = String(searchQuery || '').trim();
+  const pt = String(f.propertyType || '').trim().toLowerCase();
+  const lt = String(f.listingType || '').trim().toLowerCase();
+  const currency = String(f.currencyCode || 'ALL').trim().toUpperCase();
+
+  const hasMinPrice = String(f.minPrice ?? '').trim() !== '';
+  const hasMaxPrice = String(f.maxPrice ?? '').trim() !== '';
+  const isPriceSort = f.sort === 'price_asc' || f.sort === 'price_desc';
+
+  let effectiveCurrency = null;
+  if (currency === 'AED' || currency === 'INR') {
+    effectiveCurrency = currency;
+  } else if (hasMinPrice || hasMaxPrice || isPriceSort) {
+    effectiveCurrency = 'AED';
+  }
+
+  let bedrooms = null;
+  let minBedrooms = null;
+  let isStudio = null;
+  const canHaveStudio = pt === '' || pt === 'apartment';
+  const canHaveBeds = pt === '' || pt === 'apartment' || pt === 'villa';
+  if (canHaveStudio && f.isStudio) {
+    isStudio = true;
+  } else if (canHaveBeds && f.bedrooms) {
+    if (String(f.bedrooms).endsWith('+')) {
+      const n = parseInt(f.bedrooms, 10);
+      if (Number.isInteger(n) && n >= 0) minBedrooms = n;
+    } else {
+      const n = parseInt(f.bedrooms, 10);
+      if (Number.isInteger(n) && n >= 0) bedrooms = n;
+    }
+  }
+
+  const cleanViews =
+    effectiveCurrency !== 'INR' && Array.isArray(f.viewIds) && f.viewIds.length > 0
+      ? [...new Set(f.viewIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+      : [];
+
+  const extraFilters = {};
+  if (f.sort && f.sort !== 'newest') extraFilters.sort = String(f.sort);
+  if (effectiveCurrency === 'INR' && String(f.legacyCity || '').trim()) {
+    extraFilters.city = String(f.legacyCity).trim();
+  }
+  if (source) extraFilters.source = String(source);
+
+  const payload = {
+    search_query: trimmedQuery || null,
+    emirate: effectiveCurrency !== 'INR' && f.emirate ? f.emirate : null,
+    community:
+      effectiveCurrency !== 'INR' && String(f.community || '').trim()
+        ? String(f.community).trim()
+        : null,
+    listing_type: lt === 'sale' || lt === 'rent' ? lt : null,
+    rental_period:
+      lt === 'rent' && (f.rentalPeriod === 'monthly' || f.rentalPeriod === 'yearly')
+        ? f.rentalPeriod
+        : null,
+    property_type: pt || null,
+    commercial_subtype: pt === 'commercial' && f.commercialSubtype ? f.commercialSubtype : null,
+    currency_code: effectiveCurrency,
+    min_price: hasMinPrice ? Number(f.minPrice) : null,
+    max_price: hasMaxPrice ? Number(f.maxPrice) : null,
+    is_studio: isStudio,
+    bedrooms,
+    min_bedrooms: minBedrooms,
+    min_bathrooms: pt !== 'plot' && f.bathrooms ? Number(f.bathrooms) : null,
+    min_bua_sqft: pt !== 'plot' && String(f.minBua ?? '').trim() !== '' ? Number(f.minBua) : null,
+    max_bua_sqft: pt !== 'plot' && String(f.maxBua ?? '').trim() !== '' ? Number(f.maxBua) : null,
+    min_plot_area_sqft:
+      (pt === 'plot' || pt === 'villa') && String(f.minPlotArea ?? '').trim() !== ''
+        ? Number(f.minPlotArea)
+        : null,
+    max_plot_area_sqft:
+      (pt === 'plot' || pt === 'villa') && String(f.maxPlotArea ?? '').trim() !== ''
+        ? Number(f.maxPlotArea)
+        : null,
+    completion_status:
+      effectiveCurrency !== 'INR' && pt !== 'plot' && f.completionStatus
+        ? f.completionStatus
+        : null,
+    ownership_type:
+      effectiveCurrency !== 'INR' && lt !== 'rent' && f.ownershipType
+        ? f.ownershipType
+        : null,
+    furnishing_status: pt !== 'plot' && f.furnishingStatus ? f.furnishingStatus : null,
+    maids_room: canHaveBeds && f.maidsRoom ? true : null,
+    min_parking_spaces: pt !== 'plot' && f.parkingSpaces ? Number(f.parkingSpaces) : null,
+    view_ids: cleanViews,
+    extra_filters: Object.keys(extraFilters).length > 0 ? extraFilters : null,
+    result_count: Number.isInteger(resultCount) && resultCount >= 0 ? resultCount : 0,
+  };
+
+  const hasCriterion = Boolean(
+    payload.search_query ||
+    payload.emirate ||
+    payload.community ||
+    payload.listing_type ||
+    payload.rental_period ||
+    payload.property_type ||
+    payload.commercial_subtype ||
+    payload.currency_code ||
+    payload.min_price !== null ||
+    payload.max_price !== null ||
+    payload.is_studio !== null ||
+    payload.bedrooms !== null ||
+    payload.min_bedrooms !== null ||
+    payload.min_bathrooms !== null ||
+    payload.min_bua_sqft !== null ||
+    payload.max_bua_sqft !== null ||
+    payload.min_plot_area_sqft !== null ||
+    payload.max_plot_area_sqft !== null ||
+    payload.completion_status ||
+    payload.ownership_type ||
+    payload.furnishing_status ||
+    payload.maids_room !== null ||
+    payload.min_parking_spaces !== null ||
+    cleanViews.length > 0 ||
+    (extraFilters && extraFilters.city)
+  );
+
+  return hasCriterion ? payload : null;
+}
+
+/**
+ * Safely records an authenticated user's submitted search/filter activity.
+ * Never throws and never blocks search results if tracking fails or user is unauthenticated.
+ */
+export async function trackSearchActivity({
+  apiBaseUrl,
+  token,
+  filters,
+  searchQuery = '',
+  resultCount = 0,
+  source = 'filter',
+  fetchImpl = fetch,
+}) {
+  if (!token) {
+    return { tracked: false, reason: 'unauthenticated' };
+  }
+  const payload = buildSearchActivityPayload(filters, {
+    searchQuery,
+    resultCount,
+    source,
+  });
+  if (!payload) {
+    return { tracked: false, reason: 'empty_criteria' };
+  }
+  try {
+    const res = await fetchImpl(`${apiBaseUrl}/recommendations/activity/search`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res || !res.ok) {
+      return { tracked: false, reason: 'error', status: res?.status };
+    }
+    return { tracked: true, payload };
+  } catch {
+    return { tracked: false, reason: 'error' };
+  }
+}

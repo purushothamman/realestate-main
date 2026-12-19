@@ -11,6 +11,7 @@ import OTPVerificationScreen from './modules/auth/screens/OTPVerificationScreen'
 import ForgotPassword from './modules/auth/screens/ForgotPassword';
 import HomeScreen from './modules/user/screens/HomeScreen';
 import ProfileScreen from './modules/user/screens/ProfileScreen';
+import MyPreferencesScreen from './modules/user/screens/MyPreferencesScreen';
 import EditScreen from './modules/user/screens/EditScreen';
 import PropertyDetailScreen from './modules/property/screens/PropertyDetailScreen';
 import SearchResultsScreen from './modules/property/screens/SearchResultsScreen';
@@ -65,6 +66,7 @@ export default function App() {
   const [selectedRequestId, setSelectedRequestId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFilters, setSearchFilters] = useState(INITIAL_SEARCH_FILTERS);
+  const [pendingSearchTrack, setPendingSearchTrack] = useState(null);
   const [messageCount, setMessageCount] = useState(0);
 
   const [reportPropertyData, setReportPropertyData] = useState(null);
@@ -111,6 +113,14 @@ export default function App() {
 
     if (params.query !== undefined)
       setSearchQuery(params.query);
+
+    if (normalizedScreen === 'searchResults' && String(params.query || '').trim()) {
+      setPendingSearchTrack({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        searchQuery: String(params.query).trim(),
+        source: 'home_search',
+      });
+    }
 
     if (
       params.propertyId ||
@@ -231,6 +241,7 @@ export default function App() {
       setVirtualTourData(null);
       setOwnerProfileData(null);
       setSearchFilters(INITIAL_SEARCH_FILTERS);
+      setPendingSearchTrack(null);
     } catch (e) {
       console.error('Error during logout:', e);
     }
@@ -605,10 +616,19 @@ export default function App() {
             onBack={goBack}
             onLogout={resetApp}
             onEditProfile={() => navigateTo('editProfile')}
+            onMyPreferences={() => navigateTo('myPreferences')}
             onDashboard={() => {
               if (userData?.role === 'builder') navigateTo('builderDashboard');
               else if (userData?.role === 'agent') navigateTo('agentDashboard');
             }}
+          />
+        );
+
+      case 'myPreferences':
+        return (
+          <MyPreferencesScreen
+            navigation={navigation}
+            onBack={goBack}
           />
         );
 
@@ -649,6 +669,10 @@ export default function App() {
             searchQuery={searchQuery}
             filters={searchFilters}
             onFiltersChange={setSearchFilters}
+            pendingSearchTrack={pendingSearchTrack}
+            onConsumeSearchTrack={(id) =>
+              setPendingSearchTrack((prev) => (prev && prev.id === id ? null : prev))
+            }
             onOpenFilters={() => navigateTo('filter')}
             onBack={goBack}
             onPropertyClick={(property) => navigateTo('propertyDetail', { property })}
@@ -663,6 +687,11 @@ export default function App() {
             onBack={goBack}
             onApplyFilters={(nextFilters) => {
               setSearchFilters(nextFilters);
+              setPendingSearchTrack({
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                searchQuery: '',
+                source: 'filter_apply',
+              });
               goBack();
             }}
           />
@@ -982,6 +1011,7 @@ export default function App() {
     'agentsDirectory',
     'PropertyEditScreen',
     'ownerProfile',
+    'myPreferences',
   ];
   const isGreenHeader = greenHeaderScreens.includes(currentScreen);
 

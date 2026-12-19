@@ -112,12 +112,25 @@ const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const app = require("./src/app");
+const { defaultInterestRefreshScheduler } = require("./src/jobs/interestRefreshScheduler");
 
 const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, "0.0.0.0", () => {
+const server = app.listen(PORT, "0.0.0.0", () => {
   console.log("🔥 BACKEND INSTANCE RUNNING FROM:", __dirname);
   console.log(`🚀 Server running on port ${PORT}`);
   console.log(`📡 API Base URL: http://localhost:${PORT}/api`);
+
+  // Start non-blocking periodic refresh scheduler for Phase 4 inferred interests
+  defaultInterestRefreshScheduler.start();
 });
+
+const handleShutdown = (signal) => {
+  console.log(`[server] Received ${signal}, stopping background scheduler...`);
+  defaultInterestRefreshScheduler.stop();
+  server.close(() => process.exit(0));
+};
+
+process.on("SIGINT", () => handleShutdown("SIGINT"));
+process.on("SIGTERM", () => handleShutdown("SIGTERM"));
 

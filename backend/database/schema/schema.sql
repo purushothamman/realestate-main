@@ -661,3 +661,189 @@ WHERE profile_image LIKE 'http%/images_rs%';
 
 
 ALTER TABLE builders DROP COLUMN profile_image;
+
+-- ---------------------------------------------------------------------------
+-- Migration 003: User Explicit Preferences (Phase 1 of Personalised Recommendations)
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `user_preferences` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `user_id` INT NOT NULL,
+  `listing_type` ENUM('sale','rent') DEFAULT NULL,
+  `listing_type_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'must_have',
+  `rental_period` ENUM('monthly','yearly') DEFAULT NULL,
+  `currency_code` CHAR(3) NOT NULL DEFAULT 'AED',
+  `min_budget_aed` DECIMAL(14,2) DEFAULT NULL,
+  `max_budget_aed` DECIMAL(14,2) DEFAULT NULL,
+  `budget_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'must_have',
+  `min_bathrooms` TINYINT UNSIGNED DEFAULT NULL,
+  `bathrooms_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `min_bua_sqft` INT UNSIGNED DEFAULT NULL,
+  `max_bua_sqft` INT UNSIGNED DEFAULT NULL,
+  `min_plot_area_sqft` INT UNSIGNED DEFAULT NULL,
+  `max_plot_area_sqft` INT UNSIGNED DEFAULT NULL,
+  `area_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `furnishing_status` ENUM('unfurnished','semi_furnished','furnished','bare_shell','warm_shell') DEFAULT NULL,
+  `furnishing_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `maids_room` TINYINT(1) DEFAULT NULL,
+  `maids_room_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `min_parking_spaces` TINYINT UNSIGNED DEFAULT NULL,
+  `parking_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `completion_status` ENUM('ready','off_plan') DEFAULT NULL,
+  `completion_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `ownership_type` ENUM('freehold','leasehold') DEFAULT NULL,
+  `ownership_priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_user_preferences_user` (`user_id`),
+  KEY `idx_up_listing_budget` (`listing_type`, `min_budget_aed`, `max_budget_aed`),
+  CONSTRAINT `fk_up_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `user_preference_locations` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `preference_id` INT NOT NULL,
+  `emirate` ENUM('abu_dhabi','dubai','sharjah','ajman','umm_al_quwain','ras_al_khaimah','fujairah') NOT NULL,
+  `community` VARCHAR(150) NOT NULL DEFAULT '',
+  `priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_pref_location` (`preference_id`, `emirate`, `community`),
+  KEY `idx_pref_loc_emirate` (`emirate`, `community`),
+  CONSTRAINT `fk_upl_pref` FOREIGN KEY (`preference_id`) REFERENCES `user_preferences` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `user_preference_property_types` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `preference_id` INT NOT NULL,
+  `property_type_id` INT NOT NULL,
+  `commercial_subtype` VARCHAR(30) NOT NULL DEFAULT '',
+  `priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'must_have',
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_pref_prop_type` (`preference_id`, `property_type_id`, `commercial_subtype`),
+  KEY `idx_pref_pt_type` (`property_type_id`, `commercial_subtype`),
+  CONSTRAINT `fk_uppt_pref` FOREIGN KEY (`preference_id`) REFERENCES `user_preferences` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_uppt_type` FOREIGN KEY (`property_type_id`) REFERENCES `property_types` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `user_preference_bedrooms` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `preference_id` INT NOT NULL,
+  `is_studio` TINYINT(1) NOT NULL DEFAULT 0,
+  `bedrooms` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  `priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_pref_bedroom_cfg` (`preference_id`, `is_studio`, `bedrooms`),
+  KEY `idx_pref_bedrooms_lookup` (`is_studio`, `bedrooms`),
+  CONSTRAINT `fk_upb_pref` FOREIGN KEY (`preference_id`) REFERENCES `user_preferences` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `user_preference_features` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `preference_id` INT NOT NULL,
+  `feature_name` VARCHAR(100) NOT NULL,
+  `priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_pref_feature` (`preference_id`, `feature_name`),
+  KEY `idx_pref_feature_name` (`feature_name`),
+  CONSTRAINT `fk_upf_pref` FOREIGN KEY (`preference_id`) REFERENCES `user_preferences` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `user_preference_views` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `preference_id` INT NOT NULL,
+  `view_option_id` INT NOT NULL,
+  `priority` ENUM('must_have','preferred') NOT NULL DEFAULT 'preferred',
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_pref_view` (`preference_id`, `view_option_id`),
+  KEY `idx_pref_view_option` (`view_option_id`),
+  CONSTRAINT `fk_upv_pref` FOREIGN KEY (`preference_id`) REFERENCES `user_preferences` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_upv_view` FOREIGN KEY (`view_option_id`) REFERENCES `property_view_options` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- ---------------------------------------------------------------------------
+-- Migration 004: User Search & Filter Activity Tracking (Phase 3)
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `user_search_activities` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `user_id` INT NOT NULL,
+  `search_query` VARCHAR(255) DEFAULT NULL,
+  `emirate` ENUM('abu_dhabi','dubai','sharjah','ajman','umm_al_quwain','ras_al_khaimah','fujairah') DEFAULT NULL,
+  `community` VARCHAR(150) DEFAULT NULL,
+  `listing_type` ENUM('sale','rent') DEFAULT NULL,
+  `rental_period` ENUM('monthly','yearly') DEFAULT NULL,
+  `property_type_id` INT DEFAULT NULL,
+  `commercial_subtype` VARCHAR(30) DEFAULT NULL,
+  `currency_code` CHAR(3) DEFAULT NULL,
+  `min_price` DECIMAL(14,2) DEFAULT NULL,
+  `max_price` DECIMAL(14,2) DEFAULT NULL,
+  `is_studio` TINYINT(1) DEFAULT NULL,
+  `bedrooms` TINYINT UNSIGNED DEFAULT NULL,
+  `min_bedrooms` TINYINT UNSIGNED DEFAULT NULL,
+  `min_bathrooms` TINYINT UNSIGNED DEFAULT NULL,
+  `min_bua_sqft` INT UNSIGNED DEFAULT NULL,
+  `max_bua_sqft` INT UNSIGNED DEFAULT NULL,
+  `min_plot_area_sqft` INT UNSIGNED DEFAULT NULL,
+  `max_plot_area_sqft` INT UNSIGNED DEFAULT NULL,
+  `completion_status` ENUM('ready','off_plan') DEFAULT NULL,
+  `ownership_type` ENUM('freehold','leasehold') DEFAULT NULL,
+  `furnishing_status` ENUM('unfurnished','semi_furnished','furnished','bare_shell','warm_shell') DEFAULT NULL,
+  `maids_room` TINYINT(1) DEFAULT NULL,
+  `min_parking_spaces` TINYINT UNSIGNED DEFAULT NULL,
+  `view_ids_json` JSON DEFAULT NULL,
+  `extra_filters_json` JSON DEFAULT NULL,
+  `result_count` INT UNSIGNED NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_usa_user_created` (`user_id`, `created_at`),
+  KEY `idx_usa_created` (`created_at`),
+  KEY `idx_usa_emirate_type` (`emirate`, `property_type_id`, `listing_type`),
+  CONSTRAINT `fk_usa_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_usa_property_type` FOREIGN KEY (`property_type_id`) REFERENCES `property_types` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- ---------------------------------------------------------------------------
+-- Migration 005: Behaviour Analysis & Inferred Interests (Phase 4)
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `user_interest_profiles` (
+  `user_id` INT NOT NULL,
+  `is_stale` TINYINT(1) NOT NULL DEFAULT 1,
+  `last_activity_at` TIMESTAMP NULL DEFAULT NULL,
+  `last_calculated_at` TIMESTAMP NULL DEFAULT NULL,
+  `activity_signal_count` INT UNSIGNED NOT NULL DEFAULT 0,
+  `decay_half_life_days` DECIMAL(6,2) NOT NULL DEFAULT 30.00,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`user_id`),
+  KEY `idx_uip_stale_calc` (`is_stale`, `last_calculated_at`),
+  CONSTRAINT `fk_uip_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `user_inferred_interests` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `user_id` INT NOT NULL,
+  `dimension` VARCHAR(50) NOT NULL,
+  `interest_value` VARCHAR(150) NOT NULL,
+  `interest_score` DECIMAL(10,4) NOT NULL DEFAULT 0.0000,
+  `normalized_score` DECIMAL(6,2) NOT NULL DEFAULT 0.00,
+  `confidence_score` DECIMAL(5,2) NOT NULL DEFAULT 0.00,
+  `positive_signal_count` INT UNSIGNED NOT NULL DEFAULT 0,
+  `distinct_source_count` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  `metadata_json` JSON DEFAULT NULL,
+  `last_observed_at` TIMESTAMP NULL DEFAULT NULL,
+  `calculated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_uii_user_dim_val` (`user_id`, `dimension`, `interest_value`),
+  KEY `idx_uii_user_dim_score` (`user_id`, `dimension`, `interest_score`),
+  KEY `idx_uii_user_calc` (`user_id`, `calculated_at`),
+  CONSTRAINT `fk_uii_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -15,6 +15,8 @@ const inquiryRoutes = require("./routes/inquiryRoutes");
 const propertyRequestRoutes = require("./routes/propertyRequestRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
 const notificationRoutes = require("./routes/notificationRoutes");
+const preferenceRoutes = require("./routes/preferenceRoutes");
+const recommendationRoutes = require("./routes/recommendationRoutes");
 
 const app = express();
 
@@ -94,6 +96,12 @@ app.use("/api/upload", uploadRoutes);
 
 console.log("✅ Registering /api/notifications routes");
 app.use("/api/notifications", notificationRoutes);
+
+console.log("✅ Registering /api/preferences routes");
+app.use("/api/preferences", preferenceRoutes);
+
+console.log("✅ Registering /api/recommendations routes");
+app.use("/api/recommendations", recommendationRoutes);
 
 // Root route
 app.get("/", (req, res) => {
