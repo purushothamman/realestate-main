@@ -1,5 +1,6 @@
 const pool = require("../config/db");
 const { toNumericPrice, EMIRATE_LABELS } = require("../utils/uaePropertyUtils");
+const { triggerSimilarityRefreshAfterWrite } = require("../services/propertySimilarityService");
 
 // List requests for a builder (default: pending)
 exports.listBuilderRequests = async (req, res) => {
@@ -365,6 +366,7 @@ exports.approveRequest = async (req, res) => {
     );
 
     await connection.commit();
+    await triggerSimilarityRefreshAfterWrite(propertyId);
     res.json({ success: true, message: "Request approved. Property is now active.", property_id: propertyId });
   } catch (error) {
     await connection.rollback();

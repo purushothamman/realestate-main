@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const { toNumericPrice, formatNotificationAmount, EMIRATE_LABELS } = require('../utils/uaePropertyUtils');
 const { markUserInterestProfileStale } = require('../services/behaviourAnalysisService');
+const { triggerSimilarityRefreshAfterWrite } = require('../services/propertySimilarityService');
 
 // Create Inquiry
 exports.createInquiry = async (req, res) => {
@@ -478,6 +479,8 @@ exports.closeDeal = async (req, res) => {
             'UPDATE properties SET status = ?, updated_at = NOW() WHERE id = ?',
             [newStatus, inquiry[0].property_id]
         );
+
+        await triggerSimilarityRefreshAfterWrite(inquiry[0].property_id);
 
         // Find the chat_id for this inquiry
         const [chatRows] = await pool.query(

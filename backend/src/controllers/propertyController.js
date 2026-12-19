@@ -21,6 +21,8 @@ const {
     parseViewsJson,
 } = require("../utils/uaePropertyUtils");
 const { markUserInterestProfileStale } = require("../services/behaviourAnalysisService");
+const { PROPERTY_SIMILARITY_CONFIG } = require("../utils/propertySimilarityConfig");
+const { triggerSimilarityRefreshAfterWrite } = require("../services/propertySimilarityService");
 
 const VIEWS_SUBQUERY = `(
     SELECT JSON_ARRAYAGG(JSON_OBJECT('id', pvo.id, 'slug', pvo.slug, 'label', pvo.label))
@@ -215,6 +217,8 @@ exports.createProperty = async (req, res) => {
         }
 
         await connection.commit();
+
+        await triggerSimilarityRefreshAfterWrite(propertyId);
 
         res.status(201).json({
             success: true,
@@ -858,6 +862,10 @@ exports.addProperty = async (req, res) => {
 
         // Commit transaction
         await connection.commit();
+
+        if (propertyStatus === 'active') {
+            await triggerSimilarityRefreshAfterWrite(property_id);
+        }
 
         res.status(201).json({
             success: true,
@@ -2406,6 +2414,16 @@ exports.updateProperty = async (req, res) => {
         }
 
         await connection.commit();
+
+        const shouldRefreshSimilarity =
+            featureCheck.present ||
+            viewCheck.present ||
+            setClauses.some((clause) =>
+                PROPERTY_SIMILARITY_CONFIG.RELEVANT_UPDATE_FIELDS.has(clause.split('=')[0].trim())
+            );
+        if (shouldRefreshSimilarity) {
+            await triggerSimilarityRefreshAfterWrite(propertyId);
+        }
 
         // Return updated property (enriched like getPropertyById)
         const [properties] = await pool.query(
