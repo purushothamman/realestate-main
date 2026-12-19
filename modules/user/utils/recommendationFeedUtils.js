@@ -48,6 +48,18 @@ export function buildRecommendationsQuery({
   return params.join('&');
 }
 
+export function mapFeedbackListToMap(feedbackItems = []) {
+  const map = {};
+  for (const item of Array.isArray(feedbackItems) ? feedbackItems : []) {
+    const pid = Number(item?.property_id);
+    const type = String(item?.feedback_type || '').trim().toLowerCase();
+    if (Number.isInteger(pid) && pid > 0 && (type === 'not_interested' || type === 'more_like_this')) {
+      map[String(pid)] = type;
+    }
+  }
+  return map;
+}
+
 export function mergeRecommendationPages(existingItems = [], incomingItems = [], { reset = false } = {}) {
   const base = reset ? [] : Array.isArray(existingItems) ? existingItems : [];
   const seen = new Set(base.map((item) => String(item?.id ?? item?.property_id ?? '')));

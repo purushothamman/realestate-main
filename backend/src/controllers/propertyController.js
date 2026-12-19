@@ -23,7 +23,10 @@ const {
 const { markUserInterestProfileStale } = require("../services/behaviourAnalysisService");
 const { PROPERTY_SIMILARITY_CONFIG } = require("../utils/propertySimilarityConfig");
 const { triggerSimilarityRefreshAfterWrite } = require("../services/propertySimilarityService");
-const { invalidateUserRecommendationCache } = require("../utils/recommendationCache");
+const {
+    invalidateUserRecommendationCache,
+    invalidateInventoryRecommendationCache,
+} = require("../utils/recommendationCache");
 
 const VIEWS_SUBQUERY = `(
     SELECT JSON_ARRAYAGG(JSON_OBJECT('id', pvo.id, 'slug', pvo.slug, 'label', pvo.label))
@@ -218,6 +221,7 @@ exports.createProperty = async (req, res) => {
         }
 
         await connection.commit();
+        invalidateInventoryRecommendationCache();
 
         await triggerSimilarityRefreshAfterWrite(propertyId);
 
@@ -863,6 +867,7 @@ exports.addProperty = async (req, res) => {
 
         // Commit transaction
         await connection.commit();
+        invalidateInventoryRecommendationCache();
 
         if (propertyStatus === 'active') {
             await triggerSimilarityRefreshAfterWrite(property_id);
@@ -1712,6 +1717,7 @@ exports.addPropertyView = async (req, res) => {
 
         if (userId) {
             await markUserInterestProfileStale(userId);
+            invalidateUserRecommendationCache(userId);
         }
 
         res.json({ success: true });
@@ -2415,6 +2421,7 @@ exports.updateProperty = async (req, res) => {
         }
 
         await connection.commit();
+        invalidateInventoryRecommendationCache();
 
         const shouldRefreshSimilarity =
             featureCheck.present ||

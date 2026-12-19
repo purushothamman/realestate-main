@@ -11,6 +11,7 @@ const {
   getUserInferredInterests,
   recalculateUserInterests,
 } = require('../services/behaviourAnalysisService');
+const { invalidateUserRecommendationCache } = require('../utils/recommendationCache');
 
 // POST /api/recommendations/activity/search
 exports.recordSearchActivity = async (req, res) => {
@@ -89,6 +90,7 @@ exports.recordSearchActivity = async (req, res) => {
     );
 
     await markUserInterestProfileStale(userId);
+    invalidateUserRecommendationCache(userId);
 
     return res.status(201).json({
       success: true,

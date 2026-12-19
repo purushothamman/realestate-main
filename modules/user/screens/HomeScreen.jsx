@@ -46,6 +46,7 @@ import {
   RECOMMENDATIONS_PAGE_SIZE,
   buildRecommendationsQuery,
   extractRecommendationIds,
+  mapFeedbackListToMap,
   mergeRecommendationPages,
 } from '../utils/recommendationFeedUtils';
 
@@ -155,6 +156,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
       await Promise.all([
         fetchProperties(token),
         fetchRecommendations(token, { reset: true, refresh: false }),
+        fetchFeedbackState(token),
         refreshFavorites(),
         // fetchUserStats(token, userData.id),
         // fetchNotifications(token, userData.id),
@@ -254,6 +256,29 @@ export default function HomeScreen({ navigation, onProfilePress }) {
     }
   }, [authToken]);
 
+  // Restore active recommendation feedback state (Phase 8)
+  const fetchFeedbackState = useCallback(async (tokenOverride) => {
+    const token = tokenOverride || authToken;
+    if (!token) return;
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/recommendations/feedback`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data?.success && Array.isArray(data.feedback)) {
+        setFeedbackMap(mapFeedbackListToMap(data.feedback));
+      }
+    } catch (err) {
+      console.warn('⚠️ Could not restore recommendation feedback state:', err?.message || err);
+    }
+  }, [authToken]);
+
   const handleLoadMoreRecommendations = useCallback(() => {
     if (!recHasMore || isLoadingMoreRecs || isLoadingRecs) return;
     fetchRecommendations(authToken, { reset: false, refresh: false });
@@ -261,7 +286,8 @@ export default function HomeScreen({ navigation, onProfilePress }) {
 
   const handleRetryRecommendations = useCallback(() => {
     fetchRecommendations(authToken, { reset: true, refresh: true });
-  }, [authToken, fetchRecommendations]);
+    fetchFeedbackState(authToken);
+  }, [authToken, fetchFeedbackState, fetchRecommendations]);
 
   const handleRecommendationFeedback = useCallback(async (propertyId, feedbackType) => {
     const token = authToken;
@@ -404,6 +430,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
       await Promise.all([
         fetchProperties(authToken),
         fetchRecommendations(authToken, { reset: true, refresh: true }),
+        fetchFeedbackState(authToken),
         refreshFavorites(),
         refreshUser(),
         refreshUnreadCount(),
@@ -416,7 +443,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
     } finally {
       setIsRefreshing(false);
     }
-  }, [authToken, user, fetchRecommendations, refreshFavorites, refreshUser, refreshUnreadCount]);
+  }, [authToken, user, fetchFeedbackState, fetchRecommendations, refreshFavorites, refreshUser, refreshUnreadCount]);
 
   // Toggle Favorite (backed by shared FavoritesContext)
   const toggleFavorite = async (propertyId) => {

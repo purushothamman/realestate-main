@@ -59,9 +59,8 @@ function parseExcludeIds(raw) {
       return { error: `Invalid exclude_ids value '${token}'. Expected positive integers.` };
     }
     unique.add(num);
-    if (unique.size > MAX_EXCLUDE_IDS) break;
   }
-  return { value: Array.from(unique) };
+  return { value: Array.from(unique).slice(0, MAX_EXCLUDE_IDS) };
 }
 
 function parseBooleanFlag(raw) {
@@ -353,10 +352,15 @@ exports.getRecommendations = async (req, res) => {
           })
           .filter(Boolean);
 
+        const consumed = engineResult.recommendations.length;
         const returned = data.length;
         const hasMore = hasExcludeIds
-          ? returned < engineResult.total_eligible
-          : offset + returned < engineResult.total_eligible;
+          ? consumed < engineResult.total_eligible
+          : engineOffset + consumed < engineResult.total_eligible;
+        const remainingEligible = Math.max(
+          0,
+          engineResult.total_eligible - (engineOffset + consumed)
+        );
 
         return {
           success: true,
@@ -364,9 +368,12 @@ exports.getRecommendations = async (req, res) => {
           pagination: {
             limit,
             offset,
+            applied_offset: engineOffset,
+            excluded_count: excludeIds.length,
             returned,
             has_more: hasMore,
             total_eligible: engineResult.total_eligible,
+            remaining_eligible: remainingEligible,
           },
           meta: {
             currency_scope: engineResult.currency_scope,

@@ -149,20 +149,13 @@ async function loadInferredProfileAndInterests(userId) {
 }
 
 /**
- * Load user's activity anchors and temporary exposure sets in one batched round-trip.
- * Reuses Phase 4 `SIGNAL_WEIGHTS`, `MAX_VIEW_EVENTS_PER_PROPERTY`, and `computeDecayedWeight`.
+ * Load user's raw activity rows in one batched round-trip.
  */
-async function loadUserActivityAndAnchors(userId, refNow) {
+async function loadRawUserActivity(userId, refNow) {
   const lookbackDays = RECOMMENDATION_ENGINE_CONFIG.SIMILARITY_CONFIG.ACTIVITY_LOOKBACK_DAYS;
   const lookbackDate = new Date(refNow.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
-  const recentViewCutoff = new Date(
-    refNow.getTime() - RECOMMENDATION_ENGINE_CONFIG.EXPOSURE_AND_DIVERSITY.RECENT_VIEW_WINDOW_HOURS * 3600000
-  );
-  const recentInquiryCutoff = new Date(
-    refNow.getTime() - RECOMMENDATION_ENGINE_CONFIG.EXPOSURE_AND_DIVERSITY.INQUIRED_WINDOW_DAYS * 86400000
-  );
 
-  const [[favorites], [inquiries], [views], [searchCheck]] = await Promise.all([
+  const [[favorites], [inquiries], [views], [searchRows]] = await Promise.all([
     pool.query(
       'SELECT property_id, created_at FROM favorites WHERE user_id = ? ORDER BY created_at DESC',
       [userId]
@@ -176,11 +169,43 @@ async function loadUserActivityAndAnchors(userId, refNow) {
       [userId, lookbackDate]
     ),
     pool.query(
-      'SELECT 1 AS has_search FROM user_search_activities WHERE user_id = ? LIMIT 1',
+      'SELECT created_at FROM user_search_activities WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
       [userId]
     ),
   ]);
 
+  return { favorites, inquiries, views, searchRows };
+}
+
+/**
+ * Build activity anchors and temporary exposure sets from raw activity rows.
+ * Strictly respects `activityClearedAt`:
+ *   - `favoritedPropertyIds` ALWAYS includes all current favorites so saved items stay excluded from feed.
+ *   - Similarity anchors, recent exposure flags, and `hasSearchActivity` ignore signals on or before `activityClearedAt`.
+ * Reuses Phase 4 `SIGNAL_WEIGHTS`, `MAX_VIEW_EVENTS_PER_PROPERTY`, and `computeDecayedWeight`.
+ */
+function buildUserActivityAndAnchors(
+  { favorites = [], inquiries = [], views = [], searchRows = [] },
+  refNow,
+  activityClearedAt = null
+) {
+  const recentViewCutoff = new Date(
+    refNow.getTime() - RECOMMENDATION_ENGINE_CONFIG.EXPOSURE_AND_DIVERSITY.RECENT_VIEW_WINDOW_HOURS * 3600000
+  );
+  const recentInquiryCutoff = new Date(
+    refNow.getTime() - RECOMMENDATION_ENGINE_CONFIG.EXPOSURE_AND_DIVERSITY.INQUIRED_WINDOW_DAYS * 86400000
+  );
+
+  const cutoffDate = activityClearedAt ? new Date(activityClearedAt) : null;
+  const cutoffMs = cutoffDate && Number.isFinite(cutoffDate.getTime()) ? cutoffDate.getTime() : null;
+  const isAfterCutoff = (rawTs) => {
+    if (cutoffMs === null) return true;
+    if (!rawTs) return false;
+    const d = rawTs instanceof Date ? rawTs : new Date(rawTs);
+    return Number.isFinite(d.getTime()) && d.getTime() > cutoffMs;
+  };
+
+  // All current favorites remain excluded from the recommendation feed (business records are preserved)
   const favoritedPropertyIds = new Set(favorites.map((f) => Number(f.property_id)));
   const recentlyViewedIds = new Set();
   const recentlyInquiredIds = new Set();
@@ -199,6 +224,7 @@ async function loadUserActivityAndAnchors(userId, refNow) {
   };
 
   for (const inq of inquiries) {
+    if (!isAfterCutoff(inq.created_at)) continue;
     const pid = Number(inq.property_id);
     const ts = inq.created_at ? new Date(inq.created_at) : refNow;
     if (ts.getTime() >= recentInquiryCutoff.getTime()) {
@@ -210,6 +236,7 @@ async function loadUserActivityAndAnchors(userId, refNow) {
   }
 
   for (const fav of favorites) {
+    if (!isAfterCutoff(fav.created_at)) continue;
     const pid = Number(fav.property_id);
     const ts = fav.created_at ? new Date(fav.created_at) : refNow;
     const ageDays = computeAgeDays(ts, refNow);
@@ -220,6 +247,7 @@ async function loadUserActivityAndAnchors(userId, refNow) {
   // Group views per property, cap at MAX_VIEW_EVENTS_PER_PROPERTY, sum decayed weight
   const viewsByProp = new Map();
   for (const v of views) {
+    if (!isAfterCutoff(v.viewed_at)) continue;
     const pid = Number(v.property_id);
     const ts = v.viewed_at ? new Date(v.viewed_at) : refNow;
     if (ts.getTime() >= recentViewCutoff.getTime()) {
@@ -243,11 +271,13 @@ async function loadUserActivityAndAnchors(userId, refNow) {
     .sort((a, b) => b.weight - a.weight || a.propertyId - b.propertyId)
     .slice(0, RECOMMENDATION_ENGINE_CONFIG.SIMILARITY_CONFIG.MAX_ANCHOR_PROPERTIES);
 
+  const hasSearchActivity = searchRows.some((r) => isAfterCutoff(r.created_at));
+
   return {
     favoritedPropertyIds,
     recentlyViewedIds,
     recentlyInquiredIds,
-    hasSearchActivity: searchCheck.length > 0,
+    hasSearchActivity,
     anchors: topAnchors,
   };
 }
@@ -464,6 +494,7 @@ async function loadUserSettingsAndFeedback(userId, refNow) {
 
   return {
     personalizationEnabled,
+    activityClearedAt: settingRows[0]?.activity_cleared_at || null,
     notInterestedIds,
     notInterestedRows,
     moreLikeThisRows,
@@ -530,13 +561,19 @@ async function getHybridRecommendations(userId, context = {}) {
     (context.recentlyShownIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
   );
 
-  // 1. Batch-load user preferences, Phase 4 inferred interests, activity anchors, and Phase 8 settings/feedback
-  const [preferences, inferredData, activityData, settingsData] = await Promise.all([
+  // 1. Batch-load user preferences, Phase 4 inferred interests, raw activity, and Phase 8 settings/feedback
+  const [preferences, inferredData, rawActivity, settingsData] = await Promise.all([
     loadExplicitPreferences(uid),
     loadInferredProfileAndInterests(uid),
-    loadUserActivityAndAnchors(uid, refNow),
+    loadRawUserActivity(uid, refNow),
     loadUserSettingsAndFeedback(uid, refNow),
   ]);
+
+  const activityData = buildUserActivityAndAnchors(
+    rawActivity,
+    refNow,
+    settingsData.activityClearedAt
+  );
 
   const personalizationEnabled = settingsData.personalizationEnabled;
 

@@ -3,7 +3,7 @@
  *
  * No Redis or external dependency required for single-instance deployment.
  * Key format:
- *   u:<userId>|c:<currencyCode|auto>|l:<limit>|o:<offset>|ex:<sortedExcludeIds>|v:<inventoryVersion>
+ *   u:<userId>|c:<currencyCode|auto>|l:<limit>|o:<offset>|ex:<sortedExcludeIds>|uv:<userVersion>|v:<inventoryVersion>
  *
  * Invalidation Strategy:
  *   - User-specific: O(k) removal via `userKeys` index on preference, feedback,
@@ -21,8 +21,13 @@ const DEFAULT_MAX_ENTRIES = 500;
 
 const cacheStore = new Map(); // key -> { value, expiresAt, userId }
 const userKeys = new Map(); // userId -> Set<key>
+const userVersions = new Map(); // userId -> monotonic invalidation counter
 const inFlight = new Map(); // key -> Promise<value>
 let inventoryVersion = 1;
+
+function getUserVersion(userId) {
+  return userVersions.get(Number(userId)) || 0;
+}
 
 function parseTtlMs(raw) {
   const num = Number(raw);
@@ -41,7 +46,7 @@ function buildCacheKey({ userId, currencyCode = null, limit = 10, offset = 0, ex
     .sort((a, b) => a - b)
     .join(',');
 
-  return `u:${Number(userId)}|c:${curr}|l:${Number(limit)}|o:${Number(offset)}|ex:${sortedExclude}|v:${inventoryVersion}`;
+  return `u:${Number(userId)}|c:${curr}|l:${Number(limit)}|o:${Number(offset)}|ex:${sortedExclude}|uv:${getUserVersion(userId)}|v:${inventoryVersion}`;
 }
 
 function removeKey(key) {
@@ -118,13 +123,19 @@ async function getOrComputeRecommendationCache({
   }
 
   const versionAtStart = inventoryVersion;
+  const userVersionAtStart = getUserVersion(uid);
   const promise = Promise.resolve().then(() => computeFn());
   inFlight.set(key, promise);
 
   try {
     const value = await promise;
-    // Do not cache failed payloads or results invalidated mid-flight
-    if (value && value.success === true && versionAtStart === inventoryVersion) {
+    // Do not cache failed payloads or results invalidated mid-flight (inventory or user)
+    if (
+      value &&
+      value.success === true &&
+      versionAtStart === inventoryVersion &&
+      userVersionAtStart === getUserVersion(uid)
+    ) {
       setEntry(key, uid, value, ttlMs);
     }
     return { payload: value, cacheHit: false, key };
@@ -141,6 +152,9 @@ async function getOrComputeRecommendationCache({
 function invalidateUserRecommendationCache(userId) {
   const uid = Number(userId);
   if (!Number.isInteger(uid) || uid <= 0) return 0;
+  // Unconditionally bump user version so any in-flight computation for this user
+  // will neither pollute the cache nor coalesce subsequent post-invalidation requests.
+  userVersions.set(uid, getUserVersion(uid) + 1);
   const keys = userKeys.get(uid);
   if (!keys || keys.size === 0) return 0;
   let removed = 0;
@@ -163,6 +177,7 @@ function invalidateInventoryRecommendationCache() {
 function clearRecommendationCache() {
   cacheStore.clear();
   userKeys.clear();
+  userVersions.clear();
   inventoryVersion += 1;
 }
 
