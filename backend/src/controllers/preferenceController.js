@@ -20,6 +20,7 @@ const {
   parseAndValidatePreferences,
   formatPreferenceResponse,
 } = require('../utils/userPreferenceUtils');
+const { invalidateUserRecommendationCache } = require('../utils/recommendationCache');
 
 const CATEGORY_TABLE_MAP = {
   locations: 'user_preference_locations',
@@ -357,6 +358,8 @@ exports.savePreferences = async (req, res) => {
 
     await connection.commit();
 
+    invalidateUserRecommendationCache(userId);
+
     const savedBundle = await fetchPreferenceBundle(pool, userId);
     const statusCode = existing ? 200 : 201;
     return res.status(statusCode).json({
@@ -410,6 +413,8 @@ exports.updatePreferences = async (req, res) => {
     await replaceChildCollections(connection, prefId, validated.collections, false);
 
     await connection.commit();
+
+    invalidateUserRecommendationCache(userId);
 
     const updatedBundle = await fetchPreferenceBundle(pool, userId);
     return res.status(200).json({
@@ -474,6 +479,8 @@ exports.deletePreferenceItem = async (req, res) => {
       });
     }
 
+    invalidateUserRecommendationCache(userId);
+
     const bundle = await fetchPreferenceBundle(pool, userId);
     return res.json({
       success: true,
@@ -498,6 +505,7 @@ exports.deleteMyPreferences = async (req, res) => {
       'DELETE FROM user_preferences WHERE user_id = ?',
       [userId]
     );
+    invalidateUserRecommendationCache(userId);
     return res.json({
       success: true,
       message: result.affectedRows > 0

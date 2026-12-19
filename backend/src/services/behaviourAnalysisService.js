@@ -28,6 +28,7 @@ const {
   computeDecayedWeight,
   computeConfidenceScore,
 } = require('../utils/behaviourAnalysisConfig');
+const { invalidateUserRecommendationCache } = require('../utils/recommendationCache');
 
 const VALID_EMIRATE_SET = new Set(VALID_EMIRATES);
 const FALSY_FEATURE_VALUES = new Set(['false', '0', 'no', 'n', 'off', 'disabled', 'none', 'null', '']);
@@ -492,6 +493,7 @@ function computeInferredInterestsFromActivities({
   viewOptionSlugById = new Map(),
   now = new Date(),
   halfLifeDays = BEHAVIOUR_ANALYSIS_CONFIG.DEFAULT_HALF_LIFE_DAYS,
+  activityClearedAt = null,
 }) {
   const {
     SIGNAL_WEIGHTS,
@@ -502,6 +504,13 @@ function computeInferredInterestsFromActivities({
   } = BEHAVIOUR_ANALYSIS_CONFIG;
 
   const refNow = now instanceof Date ? now : new Date(now);
+  const cutoffDate = formatDateOrNull(activityClearedAt);
+  const cutoffMs = cutoffDate ? cutoffDate.getTime() : null;
+  const isAfterCutoff = (rawTs) => {
+    if (cutoffMs === null) return true;
+    const d = formatDateOrNull(rawTs);
+    return d !== null && d.getTime() > cutoffMs;
+  };
   const signals = [];
   let latestActivityAt = null;
 
@@ -516,6 +525,7 @@ function computeInferredInterestsFromActivities({
   // 1. Inquiries — deduplicate by property_id (keep latest)
   const latestInquiryByProp = new Map();
   for (const inq of inquiries) {
+    if (!isAfterCutoff(inq.created_at)) continue;
     const propId = Number(inq.property_id);
     if (!Number.isInteger(propId) || !propertiesById.has(propId)) continue;
     const ts = formatDateOrNull(inq.created_at) || refNow;
@@ -540,6 +550,7 @@ function computeInferredInterestsFromActivities({
   // 2. Favorites — deduplicate by property_id (keep latest)
   const latestFavoriteByProp = new Map();
   for (const fav of favorites) {
+    if (!isAfterCutoff(fav.created_at)) continue;
     const propId = Number(fav.property_id);
     if (!Number.isInteger(propId) || !propertiesById.has(propId)) continue;
     const ts = formatDateOrNull(fav.created_at) || refNow;
@@ -566,6 +577,7 @@ function computeInferredInterestsFromActivities({
   //    repeated views strengthen weight up to the cap without inflating independence.
   const viewsByProp = new Map();
   for (const v of views) {
+    if (!isAfterCutoff(v.viewed_at)) continue;
     const propId = Number(v.property_id);
     if (!Number.isInteger(propId) || !propertiesById.has(propId)) continue;
     const ts = formatDateOrNull(v.viewed_at) || refNow;
@@ -596,6 +608,7 @@ function computeInferredInterestsFromActivities({
 
   // 4. Submitted search/filter activities
   for (const search of searches) {
+    if (!isAfterCutoff(search.created_at)) continue;
     const ts = formatDateOrNull(search.created_at) || refNow;
     trackLatest(ts);
     const categorical = extractSearchCategoricalAttributes(search, viewOptionSlugById);
@@ -895,27 +908,80 @@ async function recalculateUserInterests(
     await connection.beginTransaction();
     inTransaction = true;
 
-    // 1. Load user's activity records (read-only)
-    const [views] = await connection.query(
-      'SELECT id, property_id, viewed_at FROM property_views WHERE user_id = ? ORDER BY viewed_at ASC',
+    // 0. Load activity_cleared_at privacy cutoff (Phase 8 semantics):
+    //    Historical favorites/inquiries are preserved as business records, so Phase 4
+    //    must ignore all recommendation signals created on or before activity_cleared_at.
+    const [settingsRows] = await connection.query(
+      `SELECT activity_cleared_at
+       FROM user_recommendation_settings
+       WHERE user_id = ?
+       LIMIT 1`,
       [uid]
     );
-    const [favorites] = await connection.query(
-      'SELECT id, property_id, created_at FROM favorites WHERE user_id = ? ORDER BY created_at ASC',
-      [uid]
-    );
-    const [inquiries] = await connection.query(
-      'SELECT id, property_id, created_at FROM inquiries WHERE user_id = ? ORDER BY created_at ASC',
-      [uid]
-    );
-    const [searches] = await connection.query(
-      `SELECT usa.*, pt.name AS property_type_name
-       FROM user_search_activities usa
-       LEFT JOIN property_types pt ON pt.id = usa.property_type_id
-       WHERE usa.user_id = ?
-       ORDER BY usa.created_at ASC`,
-      [uid]
-    );
+    const activityClearedAt = formatDateOrNull(settingsRows[0]?.activity_cleared_at);
+
+    // 1. Load user's activity records (read-only), strictly enforcing activity_cleared_at in SQL
+    //    (comparing TIMESTAMP columns directly inside MySQL avoids any Node/MySQL timezone skew).
+    let views;
+    let favorites;
+    let inquiries;
+    let searches;
+    if (activityClearedAt) {
+      [views] = await connection.query(
+        `SELECT pv.id, pv.property_id, pv.viewed_at
+         FROM property_views pv
+         INNER JOIN user_recommendation_settings urs ON urs.user_id = pv.user_id
+         WHERE pv.user_id = ? AND pv.viewed_at > urs.activity_cleared_at
+         ORDER BY pv.viewed_at ASC`,
+        [uid]
+      );
+      [favorites] = await connection.query(
+        `SELECT f.id, f.property_id, f.created_at
+         FROM favorites f
+         INNER JOIN user_recommendation_settings urs ON urs.user_id = f.user_id
+         WHERE f.user_id = ? AND f.created_at > urs.activity_cleared_at
+         ORDER BY f.created_at ASC`,
+        [uid]
+      );
+      [inquiries] = await connection.query(
+        `SELECT i.id, i.property_id, i.created_at
+         FROM inquiries i
+         INNER JOIN user_recommendation_settings urs ON urs.user_id = i.user_id
+         WHERE i.user_id = ? AND i.created_at > urs.activity_cleared_at
+         ORDER BY i.created_at ASC`,
+        [uid]
+      );
+      [searches] = await connection.query(
+        `SELECT usa.*, pt.name AS property_type_name
+         FROM user_search_activities usa
+         INNER JOIN user_recommendation_settings urs ON urs.user_id = usa.user_id
+         LEFT JOIN property_types pt ON pt.id = usa.property_type_id
+         WHERE usa.user_id = ? AND usa.created_at > urs.activity_cleared_at
+         ORDER BY usa.created_at ASC`,
+        [uid]
+      );
+    } else {
+      [views] = await connection.query(
+        'SELECT id, property_id, viewed_at FROM property_views WHERE user_id = ? ORDER BY viewed_at ASC',
+        [uid]
+      );
+      [favorites] = await connection.query(
+        'SELECT id, property_id, created_at FROM favorites WHERE user_id = ? ORDER BY created_at ASC',
+        [uid]
+      );
+      [inquiries] = await connection.query(
+        'SELECT id, property_id, created_at FROM inquiries WHERE user_id = ? ORDER BY created_at ASC',
+        [uid]
+      );
+      [searches] = await connection.query(
+        `SELECT usa.*, pt.name AS property_type_name
+         FROM user_search_activities usa
+         LEFT JOIN property_types pt ON pt.id = usa.property_type_id
+         WHERE usa.user_id = ?
+         ORDER BY usa.created_at ASC`,
+        [uid]
+      );
+    }
 
     // 2. Load scenic view options lookup (active + inactive slugs so historical searches resolve)
     const [viewOptions] = await connection.query('SELECT id, slug FROM property_view_options');
@@ -985,6 +1051,7 @@ async function recalculateUserInterests(
         viewOptionSlugById,
         now: refNow,
         halfLifeDays: hl,
+        activityClearedAt,
       });
 
     // 5. Replace only this user's rows in `user_inferred_interests`
@@ -1023,14 +1090,18 @@ async function recalculateUserInterests(
       );
     }
 
-    // 6. Update profile state
+    // 6. Update profile state (never retain a pre-cutoff last_activity_at when no post-cutoff signals exist)
+    const lastActivityUpdateExpr =
+      activityClearedAt && !latestActivityAt
+        ? 'NULL'
+        : 'COALESCE(VALUES(last_activity_at), last_activity_at)';
     await connection.query(
       `INSERT INTO user_interest_profiles (
          user_id, is_stale, last_activity_at, last_calculated_at, activity_signal_count, decay_half_life_days
        ) VALUES (?, 0, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          is_stale = 0,
-         last_activity_at = COALESCE(VALUES(last_activity_at), last_activity_at),
+         last_activity_at = ${lastActivityUpdateExpr},
          last_calculated_at = VALUES(last_calculated_at),
          activity_signal_count = VALUES(activity_signal_count),
          decay_half_life_days = VALUES(decay_half_life_days)`,
@@ -1039,6 +1110,8 @@ async function recalculateUserInterests(
 
     await connection.commit();
     inTransaction = false;
+
+    invalidateUserRecommendationCache(uid);
 
     const formatted = interests.map((item) =>
       formatInterestRow({

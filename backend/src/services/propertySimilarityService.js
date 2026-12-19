@@ -22,6 +22,7 @@ const {
   computePairSimilarity,
   getCanonicalType,
 } = require('../utils/propertySimilarityConfig');
+const { invalidateInventoryRecommendationCache } = require('../utils/recommendationCache');
 
 /**
  * Batch-load properties with property type, features, and scenic view mappings.
@@ -484,6 +485,8 @@ async function deletePropertyWithSimilarityCleanup(
     now,
   });
 
+  invalidateInventoryRecommendationCache();
+
   return {
     property_id: targetId,
     deleted: true,
@@ -542,6 +545,8 @@ async function syncSimilaritiesOnPropertyChange(
     now,
     triggeredBy: targetId,
   });
+
+  invalidateInventoryRecommendationCache();
 
   return {
     property_id: targetId,

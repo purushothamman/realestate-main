@@ -48,6 +48,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
 import { useUser } from '../../../context/UserContext';
+import RecommendationPrivacySection from '../components/RecommendationPrivacySection';
 
 
 const { width, height } = Dimensions.get('window');
@@ -554,6 +555,9 @@ const ProfileScreen = ({
               </View>
             </View>
           ))}
+
+          {/* Recommendation Privacy & Personalisation Controls (Phase 8) */}
+          <RecommendationPrivacySection />
 
           {/* Enhanced Legal Links */}
           <View style={styles.card}>

@@ -30,6 +30,9 @@ import {
   Maximize,
   LogOut,
   AlertCircle,
+  Sparkles,
+  ThumbsUp,
+  ThumbsDown,
 } from 'lucide-react-native';
 
 // Import UserNavigator component
@@ -39,6 +42,12 @@ import { useUser } from '../../../context/UserContext';
 import { useNotifications } from '../../../context/NotificationsContext';
 import NotificationRequestPopup from '../../../components/NotificationRequestPopup';
 import PropertyCard from '../../property/components/PropertyCard';
+import {
+  RECOMMENDATIONS_PAGE_SIZE,
+  buildRecommendationsQuery,
+  extractRecommendationIds,
+  mergeRecommendationPages,
+} from '../utils/recommendationFeedUtils';
 
 
 
@@ -103,6 +112,18 @@ export default function HomeScreen({ navigation, onProfilePress }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
+  // Personalized Recommendations State (Phase 7)
+  const [recommendations, setRecommendations] = useState([]);
+  const [isLoadingRecs, setIsLoadingRecs] = useState(false);
+  const [isLoadingMoreRecs, setIsLoadingMoreRecs] = useState(false);
+  const [recError, setRecError] = useState(null);
+  const [recHasMore, setRecHasMore] = useState(false);
+  const recInFlightRef = useRef(false);
+  const recommendationsRef = useRef([]);
+  recommendationsRef.current = recommendations;
+  const [feedbackMap, setFeedbackMap] = useState({});
+  const [feedbackBusyMap, setFeedbackBusyMap] = useState({});
+
   // Load user data and fetch initial data
   useEffect(() => {
     initializeData();
@@ -133,6 +154,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
       // Fetch all initial data
       await Promise.all([
         fetchProperties(token),
+        fetchRecommendations(token, { reset: true, refresh: false }),
         refreshFavorites(),
         // fetchUserStats(token, userData.id),
         // fetchNotifications(token, userData.id),
@@ -175,6 +197,124 @@ export default function HomeScreen({ navigation, onProfilePress }) {
       setProperties([]);
     }
   };
+
+  // Fetch Personalized Recommendations (Phase 7)
+  const fetchRecommendations = useCallback(async (tokenOverride, { reset = true, refresh = false } = {}) => {
+    const token = tokenOverride || authToken;
+    if (!token || recInFlightRef.current) return;
+
+    recInFlightRef.current = true;
+    setRecError(null);
+    if (reset) {
+      if (!refresh) setIsLoadingRecs(true);
+    } else {
+      setIsLoadingMoreRecs(true);
+    }
+
+    try {
+      const currentItems = recommendationsRef.current || [];
+      const query = buildRecommendationsQuery({
+        limit: RECOMMENDATIONS_PAGE_SIZE,
+        offset: reset ? 0 : currentItems.length,
+        excludeIds: reset ? [] : extractRecommendationIds(currentItems),
+        refresh,
+      });
+
+      const response = await fetch(`${API_BASE_URL}/recommendations?${query}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: Failed to load recommendations`);
+      }
+
+      const data = await response.json();
+      if (!data?.success || !Array.isArray(data.data)) {
+        throw new Error(data?.message || 'Unexpected recommendation response');
+      }
+
+      setRecommendations((prev) =>
+        mergeRecommendationPages(prev, data.data, { reset })
+      );
+      setRecHasMore(Boolean(data?.pagination?.has_more));
+    } catch (err) {
+      console.error('❌ Error fetching recommendations:', err);
+      setRecError('Could not load recommendations. Please try again.');
+      if (reset) {
+        setRecHasMore(false);
+      }
+    } finally {
+      recInFlightRef.current = false;
+      setIsLoadingRecs(false);
+      setIsLoadingMoreRecs(false);
+    }
+  }, [authToken]);
+
+  const handleLoadMoreRecommendations = useCallback(() => {
+    if (!recHasMore || isLoadingMoreRecs || isLoadingRecs) return;
+    fetchRecommendations(authToken, { reset: false, refresh: false });
+  }, [authToken, fetchRecommendations, isLoadingMoreRecs, isLoadingRecs, recHasMore]);
+
+  const handleRetryRecommendations = useCallback(() => {
+    fetchRecommendations(authToken, { reset: true, refresh: true });
+  }, [authToken, fetchRecommendations]);
+
+  const handleRecommendationFeedback = useCallback(async (propertyId, feedbackType) => {
+    const token = authToken;
+    if (!token || !propertyId) return;
+    const key = String(propertyId);
+    if (feedbackBusyMap[key]) return;
+
+    const currentType = feedbackMap[key] || null;
+    const isUndo = currentType === feedbackType || feedbackType === 'undo';
+
+    setFeedbackBusyMap((prev) => ({ ...prev, [key]: true }));
+    try {
+      const response = isUndo
+        ? await fetch(`${API_BASE_URL}/recommendations/feedback/${encodeURIComponent(propertyId)}`, {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+          })
+        : await fetch(`${API_BASE_URL}/recommendations/feedback`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              property_id: Number(propertyId),
+              feedback_type: feedbackType,
+            }),
+          });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      setFeedbackMap((prev) => {
+        const next = { ...prev };
+        if (isUndo) delete next[key];
+        else next[key] = feedbackType;
+        return next;
+      });
+    } catch (err) {
+      console.error('❌ Feedback error:', err);
+      Alert.alert('Error', 'Could not update feedback. Please try again.');
+    } finally {
+      setFeedbackBusyMap((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  }, [authToken, feedbackBusyMap, feedbackMap]);
 
   // Fetch User Stats
   // const fetchUserStats = async (token, userId) => {
@@ -263,6 +403,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
     try {
       await Promise.all([
         fetchProperties(authToken),
+        fetchRecommendations(authToken, { reset: true, refresh: true }),
         refreshFavorites(),
         refreshUser(),
         refreshUnreadCount(),
@@ -275,7 +416,7 @@ export default function HomeScreen({ navigation, onProfilePress }) {
     } finally {
       setIsRefreshing(false);
     }
-  }, [authToken, user, refreshFavorites, refreshUser, refreshUnreadCount]);
+  }, [authToken, user, fetchRecommendations, refreshFavorites, refreshUser, refreshUnreadCount]);
 
   // Toggle Favorite (backed by shared FavoritesContext)
   const toggleFavorite = async (propertyId) => {
@@ -646,24 +787,152 @@ export default function HomeScreen({ navigation, onProfilePress }) {
           )}
         </View>
 
-        {/* Recommended Section */}
-        {properties.length > 0 && (
-          <View style={styles.recommendedSection}>
+        {/* Recommended for You (Phase 7 — Hybrid Recommendation API) */}
+        <View style={styles.recommendedSection}>
+          <View style={styles.recHeaderBlock}>
             <Text style={styles.sectionTitle}>Recommended for You</Text>
-            <View style={styles.recommendedList}>
-              {properties.slice(0, 3).map((property) => (
-                <PropertyCard
-                  key={property.id}
-                  property={property}
-                  imageHeight={180}
-                  isFavorited={isFavorited(property.id)}
-                  onToggleFavorite={toggleFavorite}
-                  onPress={handlePropertyClick}
-                />
-              ))}
-            </View>
+            <Text style={styles.recSubtitle}>Tailored to your preferences & activity</Text>
           </View>
-        )}
+
+          {isLoadingRecs && recommendations.length === 0 ? (
+            <View style={styles.recStateCard}>
+              <ActivityIndicator size="small" color="#2D6A4F" />
+              <Text style={styles.recStateText}>Finding recommendations for you...</Text>
+            </View>
+          ) : recError && recommendations.length === 0 ? (
+            <View style={styles.recStateCard}>
+              <AlertCircle color="#EF4444" size={26} />
+              <Text style={styles.recStateText}>{recError}</Text>
+              <TouchableOpacity
+                style={styles.recRetryButton}
+                onPress={handleRetryRecommendations}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.recRetryButtonText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : recommendations.length === 0 ? (
+            <View style={styles.recStateCard}>
+              <Home color="#9CA3AF" size={28} />
+              <Text style={styles.recEmptyTitle}>No matching recommendations yet</Text>
+              <Text style={styles.recStateText}>
+                Update your saved preferences to see properties tailored to you.
+              </Text>
+              <TouchableOpacity
+                style={styles.recRetryButton}
+                onPress={() => navigation?.navigate?.('myPreferences')}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.recRetryButtonText}>Update Preferences</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.recommendedList}>
+              {recommendations.map((property) => {
+                const fbKey = String(property.id);
+                const activeFeedback = feedbackMap[fbKey] || null;
+                const isFbBusy = Boolean(feedbackBusyMap[fbKey]);
+
+                if (activeFeedback === 'not_interested') {
+                  return (
+                    <View key={`rec-hidden-${property.id}`} style={styles.recHiddenBar}>
+                      <Text style={styles.recHiddenText} numberOfLines={1}>
+                        Hidden from your recommendations
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => handleRecommendationFeedback(property.id, 'undo')}
+                        disabled={isFbBusy}
+                        activeOpacity={0.75}
+                      >
+                        <Text style={styles.recUndoText}>{isFbBusy ? '...' : 'Undo'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                }
+
+                return (
+                  <PropertyCard
+                    key={`rec-${property.id}`}
+                    property={property}
+                    imageHeight={180}
+                    isFavorited={isFavorited(property.id)}
+                    onToggleFavorite={toggleFavorite}
+                    onPress={handlePropertyClick}
+                  >
+                    {!!property.recommendation_reason && (
+                      <View style={styles.recReasonPill}>
+                        <Sparkles size={12} color="#2D6A4F" strokeWidth={2.2} />
+                        <Text style={styles.recReasonText} numberOfLines={1}>
+                          {property.recommendation_reason}
+                        </Text>
+                      </View>
+                    )}
+
+                    <View style={styles.recFeedbackRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.recFeedbackBtn,
+                          activeFeedback === 'more_like_this' && styles.recFeedbackBtnActive,
+                        ]}
+                        onPress={() => handleRecommendationFeedback(property.id, 'more_like_this')}
+                        disabled={isFbBusy}
+                        activeOpacity={0.75}
+                      >
+                        <ThumbsUp
+                          size={12}
+                          color={activeFeedback === 'more_like_this' ? '#FFFFFF' : '#2D6A4F'}
+                          strokeWidth={2.2}
+                        />
+                        <Text
+                          style={[
+                            styles.recFeedbackText,
+                            activeFeedback === 'more_like_this' && styles.recFeedbackTextActive,
+                          ]}
+                        >
+                          {activeFeedback === 'more_like_this' ? 'Saved · Undo' : 'More like this'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.recFeedbackBtnMuted}
+                        onPress={() => handleRecommendationFeedback(property.id, 'not_interested')}
+                        disabled={isFbBusy}
+                        activeOpacity={0.75}
+                      >
+                        <ThumbsDown size={12} color="#6B7280" strokeWidth={2.2} />
+                        <Text style={styles.recFeedbackTextMuted}>Not interested</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </PropertyCard>
+                );
+              })}
+
+              {!!recError && (
+                <View style={styles.recInlineError}>
+                  <Text style={styles.recInlineErrorText}>{recError}</Text>
+                  <TouchableOpacity onPress={handleLoadMoreRecommendations} activeOpacity={0.8}>
+                    <Text style={styles.recInlineRetryText}>Retry</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {recHasMore && (
+                <TouchableOpacity
+                  style={[styles.recLoadMoreButton, isLoadingMoreRecs && styles.recLoadMoreDisabled]}
+                  onPress={handleLoadMoreRecommendations}
+                  disabled={isLoadingMoreRecs}
+                  activeOpacity={0.8}
+                >
+                  {isLoadingMoreRecs ? (
+                    <ActivityIndicator size="small" color="#2D6A4F" />
+                  ) : (
+                    <Text style={styles.recLoadMoreText}>Load More</Text>
+                  )}
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </View>
 
         {/* CTA Banner - Only show for Builders and Agents */}
         {(user?.role === 'builder' || user?.role === 'agent') && (
@@ -1210,5 +1479,171 @@ const styles = StyleSheet.create({
     color: '#2D6A4F',
     fontSize: 14,
     fontWeight: '600',
+  },
+  recHeaderBlock: {
+    marginBottom: 12,
+  },
+  recSubtitle: {
+    marginTop: 2,
+    fontSize: 12.5,
+    color: '#6B7280',
+  },
+  recStateCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    paddingVertical: 22,
+    paddingHorizontal: 18,
+    alignItems: 'center',
+    gap: 8,
+  },
+  recEmptyTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  recStateText: {
+    fontSize: 12.5,
+    color: '#6B7280',
+    textAlign: 'center',
+  },
+  recRetryButton: {
+    marginTop: 6,
+    backgroundColor: '#2D6A4F',
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  recRetryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  recReasonPill: {
+    marginTop: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    borderRadius: 8,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#D1FAE5',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+  },
+  recReasonText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#2D6A4F',
+    flexShrink: 1,
+  },
+  recInlineError: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FEF2F2',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  recInlineErrorText: {
+    fontSize: 12,
+    color: '#991B1B',
+    flex: 1,
+    marginRight: 8,
+  },
+  recInlineRetryText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  recLoadMoreButton: {
+    marginTop: 4,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#2D6A4F',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recLoadMoreDisabled: {
+    opacity: 0.6,
+  },
+  recLoadMoreText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#2D6A4F',
+  },
+  recFeedbackRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  recFeedbackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#D1FAE5',
+    backgroundColor: '#F0FDF4',
+  },
+  recFeedbackBtnActive: {
+    backgroundColor: '#2D6A4F',
+    borderColor: '#2D6A4F',
+  },
+  recFeedbackText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#2D6A4F',
+  },
+  recFeedbackTextActive: {
+    color: '#FFFFFF',
+  },
+  recFeedbackBtnMuted: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#F9FAFB',
+  },
+  recFeedbackTextMuted: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: '#6B7280',
+  },
+  recHiddenBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F3F4F6',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  recHiddenText: {
+    fontSize: 12.5,
+    color: '#4B5563',
+    flex: 1,
+    marginRight: 12,
+  },
+  recUndoText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#2D6A4F',
   },
 });

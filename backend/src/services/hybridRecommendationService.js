@@ -421,6 +421,91 @@ async function loadCandidateProperties({
   };
 }
 
+async function loadUserSettingsAndFeedback(userId, refNow) {
+  const [[settingRows], [feedbackRows]] = await Promise.all([
+    pool.query(
+      `SELECT personalization_enabled, activity_cleared_at, inferred_reset_at
+       FROM user_recommendation_settings
+       WHERE user_id = ?
+       LIMIT 1`,
+      [userId]
+    ),
+    pool.query(
+      `SELECT property_id, feedback_type, expires_at, updated_at, created_at
+       FROM user_recommendation_feedback
+       WHERE user_id = ?
+         AND (expires_at IS NULL OR expires_at > ?)`,
+      [userId, refNow]
+    ),
+  ]);
+
+  const personalizationEnabled =
+    settingRows.length === 0 ? true : Number(settingRows[0].personalization_enabled) === 1;
+
+  const notInterestedIds = new Set();
+  const notInterestedRows = [];
+  const moreLikeThisRows = [];
+
+  for (const row of feedbackRows) {
+    const pid = Number(row.property_id);
+    if (row.feedback_type === 'not_interested') {
+      notInterestedIds.add(pid);
+      notInterestedRows.push({
+        propertyId: pid,
+        updatedAt: row.updated_at || row.created_at || refNow,
+      });
+    } else if (row.feedback_type === 'more_like_this') {
+      moreLikeThisRows.push({
+        propertyId: pid,
+        updatedAt: row.updated_at || row.created_at || refNow,
+      });
+    }
+  }
+
+  return {
+    personalizationEnabled,
+    notInterestedIds,
+    notInterestedRows,
+    moreLikeThisRows,
+    activeFeedbackCount: feedbackRows.length,
+  };
+}
+
+async function loadNegativeFeedbackPenalties(notInterestedRows, refNow) {
+  const penalties = new Map();
+  if (!Array.isArray(notInterestedRows) || notInterestedRows.length === 0) return penalties;
+
+  const cfg = RECOMMENDATION_ENGINE_CONFIG.FEEDBACK_CONFIG;
+  const sourceIds = notInterestedRows.map((r) => r.propertyId);
+  const decayBySource = new Map();
+  for (const r of notInterestedRows) {
+    const ageDays = computeAgeDays(r.updatedAt, refNow);
+    const decay = Math.pow(2, -ageDays / cfg.NOT_INTERESTED_SIMILAR_HALF_LIFE_DAYS);
+    decayBySource.set(r.propertyId, decay);
+  }
+
+  const [rows] = await pool.query(
+    `SELECT source_property_id, similar_property_id, similarity_score
+     FROM property_similarities
+     WHERE source_property_id IN (?)`,
+    [sourceIds]
+  );
+
+  for (const row of rows) {
+    const decay = decayBySource.get(Number(row.source_property_id)) || 0;
+    const simRatio = Math.max(0, Math.min(1, Number(row.similarity_score) / 100));
+    const penalty = cfg.NOT_INTERESTED_SIMILAR_MAX_PENALTY * simRatio * decay;
+    const mult = Math.max(1 - cfg.NOT_INTERESTED_SIMILAR_MAX_PENALTY, 1 - penalty);
+    const candId = Number(row.similar_property_id);
+    const prev = penalties.get(candId);
+    if (prev === undefined || mult < prev) {
+      penalties.set(candId, mult);
+    }
+  }
+
+  return penalties;
+}
+
 /**
  * Compute ranked, diversified, explained hybrid recommendations for an authenticated user.
  */
@@ -438,34 +523,181 @@ async function getHybridRecommendations(userId, context = {}) {
       ? Number(context.referencePropertyId)
       : null;
   const excludeFavorited = context.excludeFavorited !== false;
-  const excludePropertyIds = new Set(
+  const callerExcludeIds = new Set(
     (context.excludePropertyIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
   );
   const recentlyShownIds = new Set(
     (context.recentlyShownIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
   );
 
-  // 1. Batch-load user preferences, Phase 4 inferred interests, and activity anchors
-  const [preferences, inferredData, activityData] = await Promise.all([
+  // 1. Batch-load user preferences, Phase 4 inferred interests, activity anchors, and Phase 8 settings/feedback
+  const [preferences, inferredData, activityData, settingsData] = await Promise.all([
     loadExplicitPreferences(uid),
     loadInferredProfileAndInterests(uid),
     loadUserActivityAndAnchors(uid, refNow),
+    loadUserSettingsAndFeedback(uid, refNow),
   ]);
+
+  const personalizationEnabled = settingsData.personalizationEnabled;
+
+  // When personalization is disabled: return General UAE Discovery feed only
+  // (still respecting active listings, currency scope, exclusions & favorites, without deleting saved data).
+  if (!personalizationEnabled) {
+    const targetCurrency = resolveTargetCurrency(null, [], context);
+    const candidateBundle = await loadCandidateProperties({
+      targetCurrency,
+      preferences: null,
+      referencePropertyId,
+      favoritedPropertyIds: activityData.favoritedPropertyIds,
+      excludePropertyIds: callerExcludeIds,
+      excludeFavorited,
+    });
+
+    const eligibleCandidates = candidateBundle.candidates.filter((prop) =>
+      evaluateCandidateEligibility(prop, {
+        preferences: null,
+        targetCurrency,
+        referencePropertyId,
+        favoritedPropertyIds: activityData.favoritedPropertyIds,
+        excludePropertyIds: callerExcludeIds,
+        excludeFavorited,
+      }).eligible
+    );
+
+    const scoredCandidates = eligibleCandidates.map((prop) => {
+      const discovery = scoreGeneralDiscovery(prop, {
+        now: refNow,
+        maxPopularity: candidateBundle.maxPopularity,
+      });
+      return {
+        property_id: Number(prop.id),
+        property: prop,
+        overall_score: discovery.score,
+        base_score: discovery.score,
+        contributions: {
+          explicit_preferred: 0,
+          inferred_interests: 0,
+          property_similarity: 0,
+          general_discovery: discovery.score,
+        },
+        effective_weights: {
+          explicit_preferred: 0,
+          inferred_interests: 0,
+          property_similarity: 0,
+          general_discovery: 1,
+        },
+        exposure_adjustments: { multiplier: 1, flags: [] },
+        score_breakdown: {
+          explicit_preferred: { available: false, score: 0, top_signal: null, matched_signals: [] },
+          inferred_interests: { available: false, score: 0, top_signal: null, matched_signals: [], avg_confidence: 0 },
+          property_similarity: { available: false, score: 0, best_anchor_source: null, matched_anchors: [] },
+          general_discovery: discovery,
+        },
+      };
+    });
+
+    const ranked = rankWithDiversity(scoredCandidates, { limit, offset });
+    const recommendations = ranked.map((item) => {
+      const p = item.property;
+      return {
+        property_id: item.property_id,
+        overall_score: item.overall_score,
+        base_score: item.base_score,
+        diversity_multiplier: item.diversity_multiplier,
+        explanation: 'Popular listing available now',
+        explanation_source: 'general_discovery',
+        score_breakdown: {
+          effective_weights: item.effective_weights,
+          contributions: item.contributions,
+          ...item.score_breakdown,
+        },
+        exposure_adjustments: item.exposure_adjustments,
+        property_summary: {
+          title: p.title,
+          property_type_name: p.property_type_name,
+          commercial_subtype: p.commercial_subtype,
+          listing_type: p.listing_type,
+          rental_period: p.rental_period,
+          price: Number(p.price),
+          currency_code: p.currency_code,
+          emirate: p.emirate,
+          community: p.community,
+          building_name: p.building_name,
+          is_studio: p.is_studio,
+          bedrooms: p.bedrooms,
+          built_up_area_sqft: p.built_up_area_sqft,
+          plot_area_sqft: p.plot_area_sqft,
+        },
+      };
+    });
+
+    return {
+      user_id: uid,
+      currency_scope: targetCurrency,
+      total_eligible: eligibleCandidates.length,
+      recommendations,
+      meta: {
+        personalization_enabled: false,
+        active_feedback_count: settingsData.activeFeedbackCount,
+        available_components: ['general_discovery'],
+        effective_weights: {
+          explicit_preferred: 0,
+          inferred_interests: 0,
+          property_similarity: 0,
+          general_discovery: 1,
+        },
+        inferred_profile_exists: inferredData.exists,
+        inferred_profile_stale: inferredData.isStale,
+        anchor_count: 0,
+        generated_at: refNow,
+      },
+    };
+  }
+
+  // Merge active `not_interested` suppressions into exclusion set
+  const excludePropertyIds = new Set(callerExcludeIds);
+  for (const nid of settingsData.notInterestedIds) {
+    excludePropertyIds.add(nid);
+  }
+
+  // Merge active `more_like_this` feedback properties as controlled similarity anchors
+  const mergedAnchorsMap = new Map(activityData.anchors.map((a) => [a.propertyId, a]));
+  const fbCfg = RECOMMENDATION_ENGINE_CONFIG.FEEDBACK_CONFIG;
+  for (const row of settingsData.moreLikeThisRows) {
+    const w = computeDecayedWeight(
+      fbCfg.MORE_LIKE_THIS_ANCHOR_WEIGHT,
+      computeAgeDays(row.updatedAt, refNow),
+      BEHAVIOUR_ANALYSIS_CONFIG.DEFAULT_HALF_LIFE_DAYS
+    );
+    const prev = mergedAnchorsMap.get(row.propertyId);
+    if (!prev || w >= prev.weight) {
+      mergedAnchorsMap.set(row.propertyId, {
+        propertyId: row.propertyId,
+        source: 'feedback_more_like_this',
+        weight: w,
+      });
+    }
+  }
+  const mergedAnchors = Array.from(mergedAnchorsMap.values())
+    .sort((a, b) => b.weight - a.weight || a.propertyId - b.propertyId)
+    .slice(0, RECOMMENDATION_ENGINE_CONFIG.SIMILARITY_CONFIG.MAX_ANCHOR_PROPERTIES);
 
   const targetCurrency = resolveTargetCurrency(preferences, inferredData.interests, context);
 
-  // 2. Batch-load Phase 5 precomputed similarity edges and candidate properties
-  const [similarityLinksByCandidate, candidateBundle] = await Promise.all([
-    loadSimilarityLinksForAnchors(activityData.anchors),
-    loadCandidateProperties({
-      targetCurrency,
-      preferences,
-      referencePropertyId,
-      favoritedPropertyIds: activityData.favoritedPropertyIds,
-      excludePropertyIds,
-      excludeFavorited,
-    }),
-  ]);
+  // 2. Batch-load Phase 5 precomputed similarity edges, negative feedback penalties, and candidates
+  const [similarityLinksByCandidate, feedbackPenaltiesByCandidate, candidateBundle] =
+    await Promise.all([
+      loadSimilarityLinksForAnchors(mergedAnchors),
+      loadNegativeFeedbackPenalties(settingsData.notInterestedRows, refNow),
+      loadCandidateProperties({
+        targetCurrency,
+        preferences,
+        referencePropertyId,
+        favoritedPropertyIds: activityData.favoritedPropertyIds,
+        excludePropertyIds,
+        excludeFavorited,
+      }),
+    ]);
 
   // 3. Enforce strict hard eligibility & Must-have constraints BEFORE scoring
   const eligibleCandidates = candidateBundle.candidates.filter((prop) => {
@@ -487,11 +719,13 @@ async function getHybridRecommendations(userId, context = {}) {
       total_eligible: 0,
       recommendations: [],
       meta: {
+        personalization_enabled: true,
+        active_feedback_count: settingsData.activeFeedbackCount,
         available_components: [],
         effective_weights: {},
         inferred_profile_exists: inferredData.exists,
         inferred_profile_stale: inferredData.isStale,
-        anchor_count: activityData.anchors.length,
+        anchor_count: mergedAnchors.length,
         generated_at: refNow,
       },
     };
@@ -534,11 +768,12 @@ async function getHybridRecommendations(userId, context = {}) {
     };
   });
 
-  // 5. Apply temporary exposure reductions & greedy building/community diversity ranking
+  // 5. Apply temporary exposure & negative feedback adjustments + diversity ranking
   const exposureAdjusted = applyExposureAdjustments(scoredCandidates, {
     recentlyViewedIds: activityData.recentlyViewedIds,
     recentlyInquiredIds: activityData.recentlyInquiredIds,
     recentlyShownIds,
+    feedbackPenaltiesByCandidate,
   });
 
   const ranked = rankWithDiversity(exposureAdjusted, { limit, offset });
@@ -591,11 +826,13 @@ async function getHybridRecommendations(userId, context = {}) {
     total_eligible: eligibleCandidates.length,
     recommendations,
     meta: {
+      personalization_enabled: true,
+      active_feedback_count: settingsData.activeFeedbackCount,
       available_components: Array.from(availableComponentSet),
       effective_weights: sampleEffectiveWeights,
       inferred_profile_exists: inferredData.exists,
       inferred_profile_stale: inferredData.isStale,
-      anchor_count: activityData.anchors.length,
+      anchor_count: mergedAnchors.length,
       generated_at: refNow,
     },
   };

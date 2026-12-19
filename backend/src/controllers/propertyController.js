@@ -23,6 +23,7 @@ const {
 const { markUserInterestProfileStale } = require("../services/behaviourAnalysisService");
 const { PROPERTY_SIMILARITY_CONFIG } = require("../utils/propertySimilarityConfig");
 const { triggerSimilarityRefreshAfterWrite } = require("../services/propertySimilarityService");
+const { invalidateUserRecommendationCache } = require("../utils/recommendationCache");
 
 const VIEWS_SUBQUERY = `(
     SELECT JSON_ARRAYAGG(JSON_OBJECT('id', pvo.id, 'slug', pvo.slug, 'label', pvo.label))
@@ -2511,6 +2512,7 @@ exports.toggleFavorite = async (req, res) => {
             // Already favorited, so remove it
             await pool.query("DELETE FROM favorites WHERE user_id = ? AND property_id = ?", [userId, propertyId]);
             await markUserInterestProfileStale(userId);
+            invalidateUserRecommendationCache(userId);
             return res.json({
                 success: true,
                 message: "Property removed from favorites",
@@ -2520,6 +2522,7 @@ exports.toggleFavorite = async (req, res) => {
             // Not favorited, so add it
             await pool.query("INSERT INTO favorites (user_id, property_id) VALUES (?, ?)", [userId, propertyId]);
             await markUserInterestProfileStale(userId);
+            invalidateUserRecommendationCache(userId);
             return res.json({
                 success: true,
                 message: "Property added to favorites",

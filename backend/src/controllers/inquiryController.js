@@ -2,6 +2,7 @@ const pool = require('../config/db');
 const { toNumericPrice, formatNotificationAmount, EMIRATE_LABELS } = require('../utils/uaePropertyUtils');
 const { markUserInterestProfileStale } = require('../services/behaviourAnalysisService');
 const { triggerSimilarityRefreshAfterWrite } = require('../services/propertySimilarityService');
+const { invalidateUserRecommendationCache } = require('../utils/recommendationCache');
 
 // Create Inquiry
 exports.createInquiry = async (req, res) => {
@@ -86,6 +87,7 @@ exports.createInquiry = async (req, res) => {
         );
 
         await markUserInterestProfileStale(userId);
+        invalidateUserRecommendationCache(userId);
 
         const inquiryId = result.insertId;
 

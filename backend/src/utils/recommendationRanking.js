@@ -19,6 +19,7 @@ function applyExposureAdjustments(
     recentlyViewedIds = new Set(),
     recentlyInquiredIds = new Set(),
     recentlyShownIds = new Set(),
+    feedbackPenaltiesByCandidate = new Map(),
   } = {}
 ) {
   const cfg = RECOMMENDATION_ENGINE_CONFIG.EXPOSURE_AND_DIVERSITY;
@@ -39,6 +40,15 @@ function applyExposureAdjustments(
     if (recentlyShownIds && recentlyShownIds.has(pid)) {
       multiplier *= cfg.RECENT_EXPOSURE_MULTIPLIER;
       flags.push('recently_shown');
+    }
+
+    const fbPenalty = feedbackPenaltiesByCandidate ? feedbackPenaltiesByCandidate.get(pid) : null;
+    if (fbPenalty && Number.isFinite(fbPenalty) && fbPenalty < 1.0) {
+      multiplier *= Math.max(
+        1 - RECOMMENDATION_ENGINE_CONFIG.FEEDBACK_CONFIG.NOT_INTERESTED_SIMILAR_MAX_PENALTY,
+        fbPenalty
+      );
+      flags.push('similar_to_not_interested');
     }
 
     return {
@@ -214,6 +224,12 @@ function generateRecommendationExplanation(candidate, { hasSearchActivity = fals
     if (anchorSrc === 'favorite') {
       return {
         explanation: 'Similar to properties you favourited',
+        explanation_source: 'property_similarity',
+      };
+    }
+    if (anchorSrc === 'feedback_more_like_this') {
+      return {
+        explanation: 'Similar to listings you asked to see more of',
         explanation_source: 'property_similarity',
       };
     }
