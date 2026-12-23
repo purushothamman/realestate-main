@@ -1,0 +1,662 @@
+- REAL ESTATE APP — FIRST PRIORITY UI & FUNCTIONALITY FIXES
+
+We already have a working real-estate application. I want you to make ONLY the following   FIRST PRIORITY   changes.
+
+  IMPORTANT — BEFORE MAKING CHANGES
+
+1. First inspect the existing project structure and understand:
+
+     Android/mobile UI implementation
+     Navigation system
+     Bottom navigation
+     Authentication/logout flow
+     Search functionality
+     Favorites/state management
+     Messages/chat implementation
+     Profile/settings implementation
+     Property detail implementation
+
+2. Do NOT rewrite or replace existing working functionality unnecessarily.
+
+3. Reuse the existing architecture, components, APIs, database structure, and state management wherever possible.
+
+4. Do NOT work on items marked with `@` yet. Those are intentionally postponed for a later phase.
+
+5. Do NOT implement the "Recommended for you" improvements yet unless they are required as part of fixing an existing issue.
+
+6. After making changes, test the affected flows and make sure existing functionality has not been broken.
+
+---
+
+- GLOBAL / APP-WIDE FIXES
+
+- 1. Android Status Bar & Navigation Bar
+
+The Android system UI currently does not match the application's UI.
+
+  Required:
+
+  The   top Android status bar   (time, battery, network, etc.) should use the same/appropriate background color as the current app screen.
+  The   bottom Android navigation/system bar   should also match the application's theme/background.
+  Make sure this works consistently across the major screens of the app.
+  Respect both light/dark UI if the application supports them.
+  Do not simply hard-code one color if the screen/theme can change.
+
+  Bottom system navigation behavior
+
+When the user presses the Android   system Back button  :
+
+  It should behave like normal app navigation.
+  It should navigate to the   previous screen/page   in the navigation stack.
+  It should NOT immediately exit/close the application when there is a previous screen available.
+  Only exit the application when the user is actually at the root/home level and there is no previous page to return to.
+
+Test this across:
+
+  Home → Search → Property Detail → Back
+  Home → Favorites → Property Detail → Back
+  Home → Messages → Chat → Back
+  Profile → Edit Profile → Back
+  Any other nested navigation flow.
+
+---
+
+- 2. UI SCALE — ITEMS & ICONS ARE TOO LARGE
+
+Across the application, many UI elements and icons currently appear oversized.
+
+Reduce the overall visual size where appropriate:
+
+  Icons
+  Buttons
+  Navigation icons
+  Action icons
+  Excessively large text where applicable
+  Cards and controls that feel oversized
+
+The goal is a   compact, clean mobile UI  .
+
+IMPORTANT:
+
+  Do not make everything uniformly tiny.
+  Maintain good touch targets and accessibility.
+  Preserve the existing design language.
+  Only reduce elements that are visibly oversized.
+  Check the result on realistic mobile screen sizes.
+
+---
+
+- 3. COLLAPSING / SHRINKING SEARCH AREA WHILE SCROLLING
+
+Where a page has a search bar and an area above it, the search/header area should become smaller when the user scrolls down.
+
+  Required behavior:
+
+At the top of the page:
+
+  Show the search area in its normal/full size.
+
+As the user scrolls downward:
+
+  Gradually compress/shrink the search area and the space above it.
+  Reduce unnecessary vertical space.
+  Keep the search functionality accessible where appropriate.
+
+When the user scrolls back to the top:
+
+  Restore the original/full search area.
+
+The transition should feel smooth rather than jumping abruptly.
+
+Apply this to the relevant pages where the search/header area currently takes too much space.
+
+---
+
+- 4. KEYBOARD HIDING TEXT INPUT
+
+There is an issue where the mobile keyboard covers the text input/text box.
+
+Fix keyboard handling throughout the app.
+
+  Required:
+
+Whenever the user focuses a text input:
+
+  The input field must remain visible above the keyboard.
+  The screen should automatically resize, scroll, or shift as necessary.
+  The keyboard must not cover the active text field.
+  The user should be able to see what they are typing.
+
+Pay particular attention to:
+
+  Message/chat input
+  Search fields
+  Any forms
+  Profile/edit forms
+  Offer/message-related inputs
+
+Use the application's existing framework's recommended keyboard-safe layout behavior instead of implementing a fragile hard-coded offset.
+
+---
+X
+- 5. HOME PAGE — LOGOUT / EXIT FLOW
+
+Current problem:
+
+The logout/exit button logs the user out, but:
+
+  It does NOT redirect them to the Login page.
+  They can still access other application pages after logout.
+
+This is a functional/authentication issue and must be fixed properly.
+
+  Required logout behavior:
+
+When the user presses Logout:
+
+1. Clear/invalidate the authenticated user session/token/state.
+2. Clear any user-specific cached authentication state that should no longer be available.
+3. Redirect the user to the   Login screen  .
+4. Remove authenticated pages from the navigation stack/history.
+5. The user must NOT be able to press Back and return to authenticated screens.
+6. Attempting to access a protected page after logout must redirect to Login.
+7. Refreshing/reopening the app after logout must NOT restore the previous authenticated session.
+
+  Important:
+
+Do not solve this only by navigating to Login.
+
+The authentication state itself must be cleared and protected routes must properly verify authentication.
+
+Test:
+
+Login → Home → Logout
+
+Expected:
+
+Login screen appears and pressing Android Back must NOT return to Home.
+
+Also test:
+
+Login → Home → Logout → try accessing Favorites/Messages/Profile/etc.
+
+Expected:
+
+Protected pages cannot be accessed without authentication.
+
+---
+
+- 6. HOME PAGE — SEARCH BUTTON NOT WORKING
+
+The Search button on the Home page is currently not functioning correctly.
+
+Fix it so that:
+
+  Tapping the Search button performs its intended action.
+  It should open/navigate to the Search screen or activate the existing search functionality, depending on the application's current design.
+  Ensure the button has a proper touch/click handler.
+  Do not create a duplicate search implementation if a Search page/component already exists.
+
+Test that the user can:
+
+Home → Search button → Search screen/functionality
+
+---
+
+- 7. HOME PAGE — COUNT BUTTONS / COUNTS
+
+There are issues with the Home page count buttons/state.
+
+  Saved count
+
+Current problem:
+
+The Saved count resets after switching pages/tabs.
+
+Fix the state management so that:
+
+  The saved/favorite property count remains accurate when navigating between pages/tabs.
+  Switching tabs/pages must NOT reset the count.
+  Returning to Home should show the current actual saved count.
+  The count should update when a property is added to or removed from Favorites.
+
+Do NOT store a temporary UI-only count if the application already has a source of truth for favorites.
+
+The displayed count should be derived from the actual saved/favorite state.
+
+  Viewed and New
+
+The   Viewed   and   New   count/buttons are currently not working.
+
+Inspect the existing implementation and fix the underlying logic so that these controls:
+
+  Respond to taps.
+  Display the correct count/state.
+  Navigate/filter/show the appropriate properties according to their intended purpose.
+  Do not use hard-coded/static values.
+
+Do not invent a completely new feature. Use the existing application's intended behavior and data model.
+
+---
+
+- 8. HOME PAGE — BUY / RENT / AGENT BUTTONS
+
+There are three buttons:
+
+  Buy
+  Rent
+  Agent
+
+Currently they are not working correctly.
+
+  Required:
+
+Make all three buttons functional according to their intended purpose.
+
+They should:
+
+  Respond correctly to taps.
+  Apply/navigate to the appropriate property category/filter.
+  Show the corresponding results/content.
+
+Also fix the visual issue where these buttons currently have an unwanted   dark shadow/background effect  .
+
+The buttons should visually match the application's existing design and should not have an unintended dark rectangular shadow/background.
+
+Do not change the intended button design beyond fixing the unwanted visual issue.
+
+---
+
+- 9. FAVORITES — FAVORITE STATE IS LOST
+
+When a user selects a property as a Favorite, it becomes selected correctly, but after switching pages/tabs the property becomes deselected.
+
+Fix this.
+
+  Required:
+
+When a user favorites a property:
+
+  The favorite state must persist while navigating between pages/tabs.
+  Returning to the property must still show it as Favorited.
+  Favorites page must contain the property.
+  Removing it from Favorites must update all relevant screens.
+
+Use a single reliable source of truth for favorite state rather than maintaining separate temporary state on each page.
+
+Make sure the state remains correct after:
+
+  Home → Property → Favorite → Back
+  Home → Property → Favorite → Search → Back
+  Home → Property → Favorite → Favorites
+  Switching bottom navigation tabs
+  Reloading/reopening the relevant screen
+
+---
+
+- 10. SEARCH PAGE — MAP ICON
+
+The Map icon on the Search page currently does not work correctly.
+
+  Required:
+
+When the user taps the Map icon:
+
+  Open/show a map view.
+  Display the relevant properties on the map.
+  Use the existing property/location data available in the application.
+  Properties should be represented at their correct/available geographic locations.
+  If the app already has map-related dependencies/components, reuse them.
+
+Do not add unnecessary new infrastructure if an existing map implementation/dependency is already present.
+
+If location data is missing for a particular property, handle that case gracefully instead of crashing.
+
+---
+
+- 11. SEARCH PAGE — SORT BY RELEVANCE
+
+The "Sort: Relevance" functionality is currently not working.
+
+Implement/fix the existing sort behavior.
+
+  Required:
+
+When Relevance is selected:
+
+  Results should actually be ordered according to a meaningful relevance criterion.
+  Do not simply display the same unsorted results.
+  Use the existing search/filter/query information to determine relevance where possible.
+
+For example, relevance can consider matching:
+
+  Search keywords
+  Property type
+  Location
+  Selected filters
+  Other existing search criteria
+
+Use the application's existing search logic/data where possible.
+
+Do NOT introduce an unnecessarily complicated ranking algorithm.
+
+The important requirement is that "Relevance" should actually produce a meaningful ordering based on the user's search.
+
+---
+
+- 12. SEARCH PAGE — CLEAR ALL
+
+"Clear All" should NOT always be visible.
+
+  Required:
+
+  Hide "Clear All" when no search filters/selections are active.
+  Show "Clear All" only when the user has selected/applied at least one filter or search criterion that can actually be cleared.
+  Tapping "Clear All" should reset all applicable selected search/filter values.
+  After everything is cleared, "Clear All" should disappear again.
+  Make sure clearing filters refreshes the results correctly.
+
+---
+
+- 13. SEARCH PAGE — REFINE SEARCH
+
+The "Refine Search" button is currently not working.
+
+Make it functional using the application's existing search/filter functionality.
+
+When the user taps "Refine Search":
+
+  Open the appropriate filter/refine-search UI.
+  Allow the user to modify the available search criteria.
+  Applying the changes should update the search results.
+  The selected filters should remain visible/active after applying them.
+  Clear All should be able to clear these selections.
+
+Do not create duplicate filtering logic if existing filter functionality already exists elsewhere in the project.
+
+---
+
+- 14. FAVORITES PAGE — PROPERTY NOT CLICKABLE
+
+Properties displayed in Favorites are currently not clickable.
+
+Fix this so that:
+
+  Tapping a favorite property opens its Property Detail page.
+  The correct property ID/data is passed to the detail page.
+  The existing Property Detail implementation should be reused.
+
+Test:
+
+Favorites → tap property → Property Detail
+
+---
+
+- 15. FAVORITES PAGE — PLUS BUTTON
+
+The Plus (+) button currently causes the user to get logged out.
+
+This is incorrect.
+
+  Required:
+
+  The Plus button must NOT log the user out.
+  Investigate why its action is triggering logout/authentication behavior.
+  Fix the incorrect event handler/navigation/state interaction.
+  Implement the intended Plus button behavior based on the existing application design.
+
+If the intended Plus functionality is not currently implemented, do NOT invent a completely new feature. At minimum, remove the incorrect logout behavior and preserve the existing intended UI flow.
+
+---
+
+- 16. MESSAGES — PROFILE PICTURE
+
+Inside Messages, the user's/profile's actual profile picture is not being displayed.
+
+Instead, a default avatar with the person's initial letter is shown.
+
+Fix the profile-picture loading/display logic.
+
+  Required:
+
+  If a valid profile image exists, display it.
+  Correctly retrieve/use the stored profile image URL/path.
+  Handle loading and missing-image cases gracefully.
+  Only show the initial/default avatar when there is genuinely no usable profile image.
+
+Check whether the issue is:
+
+  Backend response
+  Stored profile image URL
+  Authentication/user data
+  Image loading
+  Frontend mapping/state
+
+Fix the root cause rather than hard-coding an image.
+
+---
+
+- 17. MESSAGES / CHAT — NAVIGATION BAR
+
+The navigation bar inside the chat screen needs to be fixed.
+
+Make sure:
+
+  The bottom navigation/system area does not overlap the chat UI.
+  Chat content and controls respect the device safe area/insets.
+  The chat input and bottom controls remain accessible.
+  The UI does not get hidden behind the Android navigation bar.
+
+---
+
+- 18. MESSAGES / CHAT — TEXT BOX + KEYBOARD
+
+The chat text box is currently covered by the keyboard.
+
+Fix it properly.
+
+  Required:
+
+When the keyboard opens:
+
+  Chat input must remain visible.
+  Message list should resize/scroll appropriately.
+  The latest messages should remain accessible.
+  The send button/input must not be hidden behind the keyboard.
+  The Android navigation bar must also not overlap the input.
+
+Test on different screen sizes.
+
+---
+
+- 19. MESSAGES / CHAT — PLUS BUTTON
+
+The Plus (+) button inside the chat is currently positioned behind/under the navigation area.
+
+Fix its layout/insets so that:
+
+  The Plus button is fully visible.
+  It is above the Android/system navigation area.
+  It remains usable when the keyboard is open/closed.
+  It does not overlap other controls.
+
+Do not simply move it using a hard-coded pixel value; use the application's safe-area/inset/layout system.
+
+---
+
+- 20. MESSAGES / CHAT — PROPERTY NAME
+
+Inside a conversation, the UI currently displays something like:
+
+"Builder / Agent / Company"
+
+Instead, display the   actual property name/title   associated with that conversation.
+
+  Required:
+
+  Retrieve the property associated with the conversation.
+  Display the property's actual name/title.
+  Use the property ID/reference already associated with the conversation if available.
+  If the property name is genuinely unavailable, provide a graceful fallback.
+
+Do not display a generic Builder/Agent/Company label when the property information is available.
+
+---
+
+- 21. PROFILE — SETTINGS BUTTON
+
+The Settings button on the Profile page is currently not working.
+
+Fix the button so that:
+
+  It responds to taps.
+  It navigates to the existing Settings page if one already exists.
+  If the Settings page exists but navigation is broken, fix the navigation.
+  Do not create duplicate settings screens.
+
+---
+
+- 22. PROFILE — QUICK ACTION
+
+The Quick Action button/functionality on Profile is currently not working.
+
+Inspect the existing implementation and make it functional according to its intended behavior.
+
+Do not invent a completely different feature.
+
+---
+
+- IMPLEMENTATION RULES
+
+  State management
+
+Pay particular attention to state persistence.
+
+The following must NOT reset simply because the user changes pages/tabs:
+
+  Favorites
+  Saved count
+  Viewed state/count
+  New state/count
+  Search/filter selections where they are expected to persist
+
+Use the existing application's state-management architecture and backend as the source of truth where appropriate.
+
+  Navigation
+
+Navigation should be consistent throughout the app.
+
+Back should:
+
+  Return to the previous screen when possible.
+  Never unexpectedly log the user out.
+  Never exit the application when there is a valid previous screen.
+
+Logout is the ONLY action that should clear authentication.
+
+  Authentication
+
+Make sure protected screens require valid authentication.
+
+After logout:
+
+  Auth state is cleared.
+  Login screen is shown.
+  Authenticated screens cannot be accessed through Back navigation.
+  Protected routes cannot be accessed directly without authentication.
+
+  UI
+
+Keep the existing application's visual identity.
+
+Do not redesign the entire application.
+
+Only:
+
+  Fix broken UI
+  Reduce oversized elements
+  Fix spacing
+  Fix shadows/background artifacts
+  Fix safe-area/system-bar issues
+  Fix keyboard overlap
+  Improve interaction behavior where specified
+
+---
+
+- TESTING CHECKLIST
+
+After implementation, test at minimum:
+
+  Authentication
+
+  Login → Home
+  Logout → Login
+  Logout → Android Back → must NOT return to Home
+  Logout → try opening protected pages → must require Login
+
+  Navigation
+
+  Home → Search → Back
+  Home → Property → Back
+  Favorites → Property → Back
+  Messages → Chat → Back
+  Profile → Settings → Back
+
+  Favorites
+
+  Favorite property
+  Switch tabs
+  Return to property
+  Verify favorite remains selected
+  Verify Saved count remains correct
+  Remove favorite
+  Verify all screens update
+
+  Search
+
+  Search button
+  Map button
+  Refine Search
+  Apply filters
+  Clear filters
+  Clear All visibility
+  Sort by Relevance
+
+  Chat
+
+  Open chat
+  Keyboard opens
+  Input remains visible
+  Plus button remains visible
+  Send message
+  Android navigation bar does not overlap UI
+  Correct property name displayed
+
+  Profile
+
+  Settings button
+  Quick Action
+  Profile navigation
+
+  System UI
+
+  Status bar matches app
+  Navigation/system bar matches app
+  Android Back behaves correctly
+  No important controls are hidden behind system bars
+
+---
+
+- FINAL REQUIREMENT
+
+Before finishing:
+
+1. Review every change above.
+2. Confirm which items were fixed.
+3. Identify any item that could not be completed and explain why.
+4. Do not silently skip an item.
+5. Report any database/API changes made.
+6. Report any new dependencies added.
+7. Run/build/test the application and fix any errors introduced by these changes.
+
+Again:   DO NOT implement the `@` items yet. They are intentionally postponed.  

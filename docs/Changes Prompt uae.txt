@@ -1,0 +1,3699 @@
+Changes Prompt: 
+
+Phase 1 
+
+EstateHub — Phase 1: UAE Property Data Foundation Audit
+
+EstateHub is adapting from an India-focused real-estate app to a UAE-focused platform supporting all 7 emirates.
+
+Before implementation, audit the existing project and prepare a detailed migration plan.
+
+1. Inspect the existing database
+
+Inspect the live MySQL schema and existing migration files.
+
+Review properties, property_types, property_features, property_images, and related tables.
+
+Identify existing columns that can be reused, modified, deprecated or need replacement.
+
+Inspect existing property records and determine how legacy values are stored.
+
+Identify potential data-loss or backward-compatibility risks.
+
+2. Map the existing model to the UAE model
+
+The target model must support:
+
+AED currency.
+
+Sale and Rent listings.
+
+Monthly and Yearly rental periods.
+
+Built-up Area (BUA) as the primary area.
+
+Plot Area for land and applicable villas.
+
+Studio and bedroom-based configurations (1 BR, 2 BR, etc.).
+
+Maid's Room.
+
+All 7 UAE emirates.
+
+Community, Building/Tower, Address and optional Makani number.
+
+Ready and Off-plan completion status.
+
+Handover Date and Payment Plan.
+
+Freehold and Leasehold ownership.
+
+Optional RERA/Trakheesi permit details.
+
+Property Views as separate selectable attributes from user viewing activity.
+
+Property-type-specific amenities.
+
+Commercial subtypes: Office, Shop, Warehouse and Showroom.
+
+Commercial subtype-specific specifications.
+
+3. Inspect the backend
+
+Review property controllers, routes, validation, filters, API response formats and create/update operations.
+
+Identify every India-specific assumption, including INR, BHK/RK, Pincode, Indian location fields and rental pricing assumptions.
+
+4. Inspect the frontend
+
+Locate and review:
+
+Agent Add Property form.
+
+Builder Add Property form.
+
+Edit Property functionality.
+
+Property cards.
+
+Property detail screen.
+
+Search and filter screens.
+
+Any shared property form components or utilities.
+
+Identify every place that depends on the existing property data model.
+
+5. Prepare the migration plan
+
+Provide:
+
+Existing database schema and relevant columns.
+
+Proposed UAE database schema.
+
+Existing-to-new field mapping.
+
+New tables and columns required.
+
+Fields that should remain temporarily for legacy compatibility.
+
+Backend files requiring changes.
+
+Frontend files requiring changes.
+
+Existing data migration risks.
+
+Recommended implementation order.
+
+Testing plan.
+
+Important constraints
+
+This is an existing working application. Do not rebuild it.
+
+Do not modify the database, code, existing records or UI during this phase.
+
+Do not delete legacy columns or records.
+
+Do not assume existing field values are accurate.
+
+Avoid duplicate fields for the same business concept.
+
+Preserve existing authentication, user roles, agent/builder relationships, inquiries, favorites and property assignments.
+
+Do not implement the recommendation system yet.
+
+Deliverable: A clear, codebase-specific UAE migration plan with exact file names, table names and proposed schema changes. Wait for approval before making modifications.
+
+___________
+
+Phase 2:
+
+
+EstateHub — Phase 2: UAE Property Foundation Database Migration
+
+Implement the approved UAE property data foundation based on the Phase 1 audit.
+
+1. Migration files
+
+Create:
+
+002_uae_property_foundation.sql
+
+run_002_uae_property_foundation.js
+
+Follow the existing 001_property_recommendation_attributes migration pattern. Make the migration idempotent and update schema.sql.
+
+2. Update properties
+
+Add these columns if they do not already exist:
+
+Currency and rental
+
+currency_code CHAR(3) NOT NULL DEFAULT 'AED'
+
+rental_period ENUM('monthly','yearly') NULL
+
+security_deposit_aed DECIMAL(12,2) NULL
+
+number_of_cheques (small integer, nullable)
+
+agency_fee_aed DECIMAL(12,2) NULL
+
+Residential
+
+is_studio TINYINT(1) NULL
+
+maids_room TINYINT(1) NULL
+
+UAE location
+
+emirate ENUM containing all seven UAE emirates, nullable for legacy records
+
+community VARCHAR(150) NULL
+
+building_name VARCHAR(150) NULL
+
+makani_number VARCHAR(20) NULL
+
+Completion and off-plan
+
+completion_status ENUM('ready','off_plan') NULL
+
+handover_date VARCHAR(20) NULL (supports values such as Q4 2027 and Dec 2027)
+
+payment_plan VARCHAR(100) NULL
+
+Ownership and compliance
+
+ownership_type ENUM('freehold','leasehold') NULL
+
+rera_permit_number VARCHAR(60) NULL
+
+trakheesi_qr_url VARCHAR(500) NULL
+
+Service charge
+
+service_charge_aed_per_sqft_year DECIMAL(12,2) NULL
+
+Reuse existing built_up_area_sqft as BUA and plot_area_sqft as Plot Area. Do not add duplicate area columns.
+
+Keep legacy columns such as area_sqft, carpet_area_sqft, possession_status, state, pincode and facing. Do not drop or rewrite them.
+
+3. Legacy currency handling
+
+The Phase 1 audit confirmed that all 14 existing listings are Indian/test records.
+
+Add currency_code with default AED.
+
+Explicitly update the 14 existing records to INR.
+
+Preserve their existing prices, location values, area values and other data.
+
+All new UAE listings should receive AED by default.
+
+Do not convert any legacy prices.
+
+Verify the affected records by ID and confirm the original values remain unchanged.
+
+4. Property status
+
+Update the existing properties.status enum to include:
+
+active
+
+blocked
+
+sold
+
+rented
+
+Preserve all existing status values and records.
+
+5. Property views
+
+Create two new tables:
+
+property_view_options
+
+id
+
+slug (unique)
+
+label
+
+is_active
+
+Seed suitable options:
+Sea View, Burj Khalifa View, Marina View, Golf Course View, Community View, Street View, City Skyline View, Pool View, Park View and Canal View.
+
+property_view_mappings
+
+property_id
+
+view_option_id
+
+Composite primary key.
+
+Foreign keys with appropriate cascading deletes.
+
+IMPORTANT: Never modify or repurpose the existing property_views table. It stores user viewing analytics.
+
+6. Commercial specifications
+
+Do not create a new commercial table in this migration.
+
+The existing property_features table will be reused for commercial specifications with canonical feature keys and backend validation in a later phase.
+
+Preserve its existing unique constraint and data.
+
+7. Indexes
+
+Add suitable indexes for:
+
+Emirate and listing type.
+
+Emirate, community and listing type.
+
+Completion status and ownership.
+
+Studio and bedroom filters.
+
+Check existing indexes before adding anything. Avoid duplicate indexes.
+
+8. Compatibility requirements
+
+Do not modify existing property records except the explicitly approved currency tagging.
+
+Do not populate BUA from area_sqft.
+
+Do not copy carpet area into BUA.
+
+Do not overwrite existing Plot Area values.
+
+Keep legacy Indian listings readable.
+
+Do not change authentication, user roles, builder/agent relationships, inquiries, favorites, chats or assignments.
+
+Do not modify backend controllers or frontend files in this phase.
+
+9. Execution and verification
+
+Before executing:
+
+Verify the database name and MySQL version.
+
+Inspect the current schema and migration history.
+
+Check whether a database backup or recovery point is available.
+
+Confirm that the migration will not drop or overwrite existing data.
+
+Execute the migration against the existing realestate database.
+
+After execution:
+
+Verify every new column and table.
+
+Verify seeded property view options.
+
+Verify foreign keys and indexes.
+
+Run the migration a second time to confirm idempotency.
+
+Verify all 14 legacy records retain their original values, apart from the approved currency_code = 'INR' update.
+
+Confirm the default currency for new records is AED.
+
+Deliverable: Migration files, updated schema.sql, execution results and a concise verification report listing any issues.
+
+Do not proceed to Phase 3 until the migration is verified.
+
+______________________
+
+EstateHub — Phase 3: UAE Backend API Adaptation
+
+The Phase 2 UAE database migration is complete and verified.
+
+Now update the existing Node.js/Express backend to support the new UAE property model while preserving legacy Indian listings.
+
+1. Inspect before modifying
+
+Review the current implementations of:
+
+propertyController.js
+
+propertyRoutes.js
+
+inquiryController.js
+
+chatController.js
+
+propertyRequestController.js
+
+Inspect actual request payloads, database queries and response formats before changing them. Reuse existing architecture.
+
+2. Property creation and updates
+
+Update property create/edit operations to support:
+
+currency_code (AED for new UAE listings).
+
+rental_period (monthly/yearly; required for new rent listings, NULL for sale).
+
+security_deposit_aed, number_of_cheques, agency_fee_aed.
+
+emirate, community, building_name, makani_number.
+
+is_studio, bedrooms, maids_room.
+
+completion_status, handover_date, payment_plan.
+
+ownership_type, rera_permit_number, trakheesi_qr_url.
+
+service_charge_aed_per_sqft_year.
+
+BUA using existing built_up_area_sqft.
+
+Plot Area using existing plot_area_sqft.
+
+Multiple property views using property_view_mappings.
+
+Validation rules:
+
+Accept only the seven valid emirates.
+
+Require emirate for new UAE listings.
+
+Require community for new UAE listings, but allow manual text.
+
+Require rental_period for new UAE rent listings.
+
+Sale listings must not require rental fields.
+
+Studio must be explicit (is_studio = 1); do not infer Studio from missing bedroom values.
+
+Studio must not have a positive bedroom count.
+
+Bedrooms must remain nullable for Plot and Commercial.
+
+Do not require residential-only fields for Plot or Commercial.
+
+Ownership applies to Sale listings.
+
+Handover Date and Payment Plan are relevant to Off-plan listings.
+
+Permit number remains optional.
+
+Validate number_of_cheques against 1, 2, 4, 6 and 12.
+
+Reject invalid or incompatible values with clear HTTP 400 responses.
+
+Ensure partial updates preserve omitted fields and allow explicit null values where appropriate.
+
+3. Property views API
+
+Implement:
+
+GET /api/properties/views — return active view options.
+
+Save selected view IDs when creating/updating properties.
+
+Return selected views in property API responses.
+
+Validate view IDs against active options and prevent duplicate mappings.
+
+Register static routes before /:id to avoid route conflicts.
+
+Do not modify the existing property_views user-activity table or its tracking logic.
+
+4. Property retrieval and filtering
+
+Update property retrieval endpoints to return the new UAE fields consistently.
+
+Support filters where applicable:
+
+Emirate
+
+Community
+
+Listing type
+
+Property type
+
+Commercial subtype
+
+Minimum/maximum price
+
+Currency
+
+Monthly/yearly rental period
+
+Studio and bedroom count
+
+Minimum/maximum BUA
+
+Plot Area
+
+Completion status
+
+Ownership type
+
+Maid's Room
+
+Property views
+
+Area filtering must use:
+
+built_up_area_sqft for UAE non-plot properties.
+
+plot_area_sqft for Plot listings.
+
+Appropriate BUA and Plot Area conditions for Villas.
+
+Legacy area_sqft only as a compatibility fallback for old listings.
+
+Do not silently treat legacy INR records as AED listings.
+
+5. Amenities and commercial specifications
+
+Continue using property_features.
+
+Preserve existing feature records.
+
+Support canonical UAE feature keys.
+
+Validate feature keys against the applicable property type and commercial subtype.
+
+Preserve existing unique constraint behavior.
+
+Ensure feature updates do not create duplicates.
+
+Do not introduce a new commercial table in this phase.
+
+6. Related backend integrations
+
+inquiryController.js
+
+Remove hardcoded INR formatting for new UAE listings.
+
+Format offers and notifications using the property's currency_code.
+
+Preserve INR formatting for legacy listings.
+
+Include the correct rental period where property pricing is displayed.
+
+chatController.js
+
+Include currency, rental period, emirate, community and building name in property context.
+
+Preserve existing chat functionality.
+
+propertyRequestController.js
+
+Include the relevant UAE pricing and location fields in builder approval/request summaries.
+
+Preserve existing request and approval workflows.
+
+
+Currency Data Consistency
+
+All backend API responses must return the numeric price and currency_code as separate fields.
+
+Never append currency symbols or text (AED, INR, ₹, etc.) to the numeric price in API responses.
+
+Preserve the existing currency_code from the database. Do not assume every property's currency is AED.
+
+Apply this consistently to property listings, property details, search results, inquiries, chats, and property request summaries.
+
+Do not perform currency conversion.
+
+Frontend responsibility (later phase):
+
+Do not implement frontend formatting in Phase 3.
+
+In the frontend phase, create one shared currency-formatting utility that accepts price and currency_code.
+
+Reuse it across property forms, cards, detail pages, search results, inquiries, and chats.
+
+Display UAE prices as AED 1,250,000 and legacy INR prices using Indian number grouping, e.g. ₹85,00,000.
+
+
+7. Backward compatibility
+
+This is critical:
+
+Existing Indian records must continue to work with INR.
+
+Legacy rental records with NULL rental_period should retain their existing monthly display fallback.
+
+Do not automatically convert legacy locations or prices.
+
+Do not populate missing BUA from area_sqft.
+
+Do not change existing authentication, authorization, user roles or agent/builder relationships.
+
+Preserve existing favorites, inquiries, property assignments and notifications.
+
+Keep old API consumers working wherever possible.
+
+8. Testing
+
+Test against the actual MySQL database and existing APIs.
+
+Cover:
+
+UAE Apartment — Studio, AED, monthly rent.
+
+UAE Apartment — 2 BR, AED, yearly rent, Maid's Room.
+
+UAE Villa — BUA + Plot Area, Ready, Freehold.
+
+UAE Plot — Plot Area, Leasehold.
+
+Commercial — Office, Shop, Warehouse and Showroom.
+
+Off-plan listing with handover date and payment plan.
+
+Multiple property views.
+
+Partial updates and explicit null values.
+
+Invalid emirates, invalid rental periods and incompatible property fields.
+
+Existing Indian listings and legacy rental records.
+
+Property filters and sorting.
+
+Offer notifications, chats and builder requests.
+
+Do not leave test records in the database.
+
+9. Final report
+
+Provide:
+
+Exact modified files.
+
+API endpoints changed or added.
+
+Request/response examples.
+
+Validation rules implemented.
+
+Tests executed and results.
+
+Any remaining limitations.
+
+Do not modify frontend files or proceed to Phase 4.
+
+__________
+
+Verification of phase 3
+
+Review the Phase 3 currency implementation only. Do not modify frontend files or perform another database migration.
+
+Verify:
+
+Can a new property be created with currency_code: "INR"? For our UAE launch, new properties must use AED.
+
+Do existing legacy INR properties retain INR during updates?
+
+Are numeric prices returned separately from currency_code across all property, inquiry, chat, request and notification API responses?
+
+Does price validation prevent currency symbols or text from being stored as part of the numeric price?
+
+If any rule is missing, implement the smallest safe backend-only correction without breaking legacy INR records.
+
+Report the verification results and exact files changed.
+
+_____________
+Phase 4 — Add/Edit Property Forms
+We'll adapt the existing forms for the UAE:
+- All seven emirates and community/building fields.
+- AED pricing and monthly/yearly rent selection.
+- Studio and BR instead of BHK.
+- BUA and Plot Area.
+- Ready/Off-plan, Freehold/Leasehold.
+- Optional permit, Makani and service charge.
+- Dynamic amenities and property views.
+- Correct conditional fields for Apartment, Villa, Plot and Commercial.
+
+-----------
+
+Phase 4 — UAE Add/Edit Property Forms
+
+Adapt EstateHub's existing Add Property and Edit Property forms for the UAE market using the database schema and backend APIs already implemented in Phases 2 and 3.
+
+Important instructions
+
+Inspect the existing frontend architecture and form components before making changes.
+
+Reuse existing components and utilities wherever possible.
+
+Do not rebuild the forms from scratch.
+
+Do not modify database schemas or backend APIs.
+
+Do not modify property cards, property detail pages, search filters or recommendation logic in this phase.
+
+Preserve existing authentication, user roles, builder/agent workflows, image uploads and submission flows.
+
+1. UAE Location
+
+Replace India-specific location inputs for new UAE listings:
+
+Emirate: all 7 UAE emirates.
+
+Community: text input with suggestions/autocomplete where practical, but allow manual entry.
+
+Building name: optional text input with suggestions where practical.
+
+Makani number: optional.
+
+Remove Pincode from the new UAE form.
+
+Do not require Indian city/state fields. Map the selected emirate to the backend fields as expected.
+
+2. Pricing and Currency
+
+New listings must use AED.
+
+Store price as a numeric value only; never include AED or currency symbols in the submitted number.
+
+Display AED as the currency label beside the input.
+
+Sale: accept sale price.
+
+Rent: require the owner to select Monthly or Yearly.
+
+Do not automatically convert monthly and yearly amounts.
+
+Rental fields: security deposit, number of cheques (1, 2, 4, 6, 12), and agency fee.
+
+Service charge (AED/sqft/year) should be optional.
+
+Ensure all fields use the backend's exact API property names.
+
+3. Property Type and Configuration
+
+Apartment
+
+Studio or bedroom count in BR.
+
+Bathrooms, balconies, floor number and total floors.
+
+Furnishing status and maid's room.
+
+Villa
+
+Bedroom count in BR.
+
+Bathrooms, balconies, maid's room.
+
+BUA and Plot Area.
+
+Plot
+
+Plot Area as the primary area measurement.
+
+Do not show residential fields such as bedrooms, bathrooms, studio or furnishing.
+
+Commercial
+
+Commercial subtype: Office, Shop, Warehouse or Showroom.
+
+Show only relevant commercial specifications.
+
+Do not show residential-only fields.
+
+Do not use BHK/RK terminology. Studio must be explicitly selected using is_studio; do not infer it from zero or null bedrooms.
+
+4. Area and Property Specifications
+
+Use BUA (built_up_area_sqft) as the primary area for non-plot residential properties.
+
+Plot properties use plot_area_sqft.
+
+Villas can have both BUA and Plot Area.
+
+Do not copy values between area_sqft, BUA or Plot Area.
+
+Use appropriate conditional fields for furnishing, year built, floor, parking and facing direction.
+
+View and Facing Direction must remain separate concepts.
+
+5. Completion and Ownership
+
+Completion status: Ready or Off-plan.
+
+If Off-plan, show optional handover date and payment plan fields.
+
+If Ready, hide and clear handover date and payment plan.
+
+Ownership type: Freehold or Leasehold; show for Sale listings only.
+
+RERA permit number and Trakheesi QR URL are optional.
+
+Do not enforce permit requirements.
+
+6. Amenities and Property Views
+
+Load scenic property view options from GET /api/properties/views.
+
+Support multi-select property views and submit the selected IDs using the backend's expected field.
+
+Do not confuse scenic property views with user page-view analytics.
+
+Display amenities dynamically according to property type and commercial subtype.
+
+Use the canonical feature keys supported by the backend.
+
+Preserve existing selected amenities and views when editing.
+
+7. Edit Form and Legacy Compatibility
+
+Existing UAE properties must load all their saved values correctly.
+
+Editing must preserve fields that the user does not change.
+
+Explicitly cleared fields should be submitted as null where supported.
+
+Legacy INR properties must remain editable without being silently converted to AED or forced to provide UAE-only fields.
+
+New properties must use AED.
+
+Do not introduce BHK or Indian location requirements into the new UAE form.
+
+8. Validation and API Integration
+
+Match backend validation rules from Phase 3.
+
+Validate required fields and conditional fields before submission.
+
+Prevent incompatible combinations, such as Studio + positive bedroom count.
+
+Ensure Sale and Rent fields are handled correctly.
+
+Ensure Plot and Commercial forms do not submit residential-only values.
+
+Handle backend HTTP 400 validation messages clearly.
+
+Test both create and update flows for all property types.
+
+9. Testing and Final Report
+
+Test:
+
+Apartment Studio for monthly rent.
+
+Apartment with 2 BR for yearly rent and maid's room.
+
+Villa with BUA + Plot Area, Ready and Freehold.
+
+Plot with Plot Area and Leasehold.
+
+All four Commercial subtypes.
+
+Off-plan property with handover date and payment plan.
+
+Multiple scenic property views.
+
+Editing existing UAE listings.
+
+Editing legacy INR listings without currency or location corruption.
+
+Switching between Sale/Rent and property types without stale fields being submitted.
+
+Run syntax checks and test the actual form submission/API integration.
+
+At completion, report:
+
+Exact files modified.
+
+Components and fields implemented.
+
+API endpoints used.
+
+Validation and conditional logic implemented.
+
+Tests performed and results.
+
+Any remaining issues.
+
+Do not begin Phase 5 or modify property cards, detail pages or search filters. Stop after Phase 4 and wait for review.
+
+______________
+
+Phase 5:
+Phase 5 — UAE Property Cards, Detail Pages & Shared Currency Formatting
+
+Adapt EstateHub's existing property cards and property detail screens for the UAE market.
+
+Important instructions
+
+Inspect the existing frontend architecture and property display utilities first.
+
+Reuse existing components and avoid rebuilding screens unnecessarily.
+
+Use the UAE database fields and API response structures implemented in Phases 2–4.
+
+Do not modify database schemas or backend APIs unless a genuine blocking issue is discovered. Report it before making backend changes.
+
+Preserve existing navigation, authentication, favorites, inquiries, chat, builder/agent relationships, image galleries and property ownership workflows.
+
+Do not modify recommendation logic or implement the recommendation system in this phase.
+
+1. Shared Currency Formatting Utility
+
+Create one reusable currency-formatting utility.
+
+Requirements:
+
+Accept numeric price, currency_code and optional rental_period.
+
+Format AED using UAE number grouping, e.g. AED 1,250,000.
+
+Format INR using Indian number grouping, e.g. ₹85,00,000.
+
+Append /month or /year for rental listings based on rental_period.
+
+For legacy INR rental records where rental_period is NULL, use /month as the display fallback.
+
+Do not convert currencies.
+
+Never modify the stored numeric price.
+
+Handle null, undefined, invalid and zero values safely.
+
+Do not duplicate currency-formatting logic across screens.
+
+Use this shared utility wherever property prices are displayed in the files covered by this phase.
+
+2. Property Cards
+
+Adapt PropertyCard.jsx and propertyCardUtils.js.
+
+Display:
+
+Listing badge: For Sale or For Rent.
+
+Property configuration: Studio, 1 BR APARTMENT, 2 BR VILLA, etc.
+
+Property title in bold.
+
+Location: Community, Emirate.
+
+Relevant specifications: bedrooms, bathrooms, and area.
+
+Price using the shared currency formatter.
+
+Area rules:
+
+Apartment: BUA.
+
+Villa: BUA, optionally Plot Area.
+
+Plot: Plot Area only.
+
+Commercial: BUA.
+
+Additional rules:
+
+Never show BHK or RK.
+
+Do not display fake/default bedroom, bathroom or year values.
+
+Do not show residential specifications for Plot or Commercial.
+
+Hide missing specifications instead of showing zero, null or undefined.
+
+Avoid duplicated area labels.
+
+Display the correct rental period.
+
+Maintain existing card layout and responsive behaviour.
+
+3. Property Detail Screen
+
+Adapt PropertyDetailScreen.jsx to show the complete UAE property information.
+
+Overview
+
+Property title.
+
+For Sale / For Rent badge.
+
+Property type and configuration.
+
+Community and Emirate.
+
+Shared currency-formatted price.
+
+Specifications
+
+Apartment: BR/Studio, bathrooms, balconies, BUA, floor, total floors, furnishing, parking and year built where available.
+
+Villa: BR, bathrooms, balconies, BUA, Plot Area, floors, furnishing, parking and year built where available.
+
+Plot: Plot Area, plot dimensions, road width, GFA, zoning, boundary wall, corner plot and facing direction where available.
+
+Commercial: subtype, BUA, washrooms, furnishing, floor, parking and relevant subtype-specific specifications.
+
+Only display fields that have valid values and are relevant to that property type.
+
+Completion and Ownership
+
+Display Ready or Off-plan.
+
+If Off-plan, display handover date and payment plan when available.
+
+Display Freehold or Leasehold when available and applicable.
+
+Location
+
+Display Community, Building/Tower and Emirate.
+
+Display Makani number only when available.
+
+Do not show Indian Pincode fields for UAE listings.
+
+Property Views
+
+Display selected scenic views using their human-readable labels.
+
+Keep these separate from user property-view analytics.
+
+Amenities
+
+Display human-readable amenity labels.
+
+Never expose raw database keys, JSON or boolean values such as true/false.
+
+Show only enabled amenities.
+
+Additional information
+
+Show RERA permit number only when available.
+
+Show Trakheesi information only when available.
+
+Preserve existing image gallery, map/location functionality, contact agent, inquiry, chat, favorite and share actions.
+
+4. Legacy Compatibility
+
+Legacy INR listings must continue to display correctly.
+
+Preserve their existing Indian locations and price formatting.
+
+Do not interpret their legacy area_sqft as UAE BUA.
+
+Use legacy fields only as appropriate for legacy records.
+
+Do not automatically convert or overwrite any property data.
+
+5. Files and Scope
+
+Inspect and modify only the files needed for:
+
+propertyCardUtils.js
+
+PropertyCard.jsx
+
+PropertyDetailScreen.jsx
+
+A new shared currency-formatting utility, if one does not already exist.
+
+If other files must be changed, explain why before expanding scope.
+
+Do not modify:
+
+Add/Edit Property forms.
+
+Search and filter screens.
+
+Recommendation logic.
+
+Backend controllers or database migrations.
+
+6. Testing and Final Report
+
+Test:
+
+UAE Studio Apartment for monthly rent.
+
+UAE 2 BR Apartment for yearly rent.
+
+UAE Villa with both BUA and Plot Area.
+
+UAE Plot with Plot Area only.
+
+UAE Commercial Office, Shop, Warehouse and Showroom.
+
+UAE Off-plan property with handover date and payment plan.
+
+UAE Sale property with Freehold ownership.
+
+Legacy INR property with correct Indian number grouping.
+
+Legacy INR rental property with NULL rental_period showing /month.
+
+Missing/null specifications without fake defaults.
+
+Human-readable views and amenities.
+
+All existing card and detail page interactions.
+
+Run syntax/compilation checks and verify actual API data rendering.
+
+At completion, report:
+
+Exact files modified/created.
+
+Shared currency utility implementation and examples.
+
+Card/detail display changes.
+
+Legacy compatibility results.
+
+Tests performed and results.
+
+Any remaining issues.
+
+Stop after Phase 5 and wait for review. Do not start Phase 6
+_____________________
+
+Phase 6:
+
+Phase 6 — UAE Search and Filter Adaptation
+
+Adapt EstateHub's existing search and filter experience for the UAE property model implemented in Phases 2–5.
+
+Important instructions
+
+Inspect the existing SearchResultsScreen.jsx, FilterScreen.jsx, search utilities, API calls and navigation flow first.
+
+Reuse existing components and preserve the current UI structure where practical.
+
+Follow the backend filter parameters and behaviour implemented in Phase 3.
+
+Do not rebuild search from scratch.
+
+Do not modify database schemas.
+
+Do not modify Add/Edit forms or property card/detail implementations unless a genuine integration issue is found.
+
+Do not implement or modify recommendation logic.
+
+1. UAE Location Filters
+
+Implement:
+
+Emirate: all seven UAE emirates.
+
+Community: searchable input with suggestions and manual entry.
+
+Building name only if existing search API supports it.
+
+Ensure changing emirate updates or clears incompatible community selection appropriately.
+
+Remove India-specific Pincode and state filters from the new UAE search experience.
+
+2. Listing and Property Type
+
+Support:
+
+Sale / Rent.
+
+Apartment / Villa / Plot / Commercial.
+
+Commercial subtype: Office, Shop, Warehouse, Showroom.
+
+Monthly / Yearly rental period, shown only for Rent.
+
+Studio and BR selection for residential properties.
+
+Do not use BHK/RK terminology.
+
+3. Price and Currency Filters
+
+Show AED as the currency label for UAE price inputs.
+
+Provide minimum and maximum price inputs.
+
+Keep values numeric.
+
+Do not convert monthly and yearly rental amounts.
+
+Pass rental_period to the backend when selected.
+
+Do not compare legacy INR prices against AED price ranges.
+
+Preserve access to legacy INR listings through an appropriate currency-aware experience without silently treating INR as AED.
+
+Confirm how the existing backend handles currency filtering before implementation.
+
+4. Area Filters
+
+Use property-type-specific area filters:
+
+Apartment: minimum/maximum BUA.
+
+Villa: BUA and Plot Area where supported.
+
+Plot: minimum/maximum Plot Area.
+
+Commercial: minimum/maximum BUA.
+
+Do not use legacy area_sqft as UAE BUA.
+
+5. Completion and Ownership
+
+Support:
+
+Ready / Off-plan.
+
+Freehold / Leasehold where applicable.
+
+Hide ownership for Rent.
+
+Show handover-related filters only if supported by the backend.
+
+6. Additional Filters
+
+Support relevant filters:
+
+Furnishing status.
+
+Maid's room.
+
+Bathrooms.
+
+Parking, if supported.
+
+Scenic property views using IDs from GET /properties/views.
+
+Dynamic filters based on property type and commercial subtype.
+
+Do not confuse scenic property views with user page-view analytics.
+
+7. Search Results
+
+Adapt SearchResultsScreen.jsx to:
+
+Display UAE location and property information correctly.
+
+Preserve shared currency formatting from Phase 5.
+
+Preserve sorting, pagination/infinite scrolling and existing navigation.
+
+Preserve favorites, inquiry and property detail navigation.
+
+Show active filter indicators and a clear-all option.
+
+Handle empty results and API errors gracefully.
+
+Ensure applied filters persist correctly when navigating between filter and results screens.
+
+8. Backend/API Integration
+
+Inspect the existing Phase 3 filter API implementation.
+
+Use exact supported parameter names and values.
+
+Do not invent frontend-only filter parameters.
+
+If a required filter is not supported, report the gap before modifying backend code.
+
+Verify filters are actually applied by the backend, not just displayed in the UI.
+
+Ensure currency filtering prevents INR listings from being compared as AED.
+
+Preserve backward compatibility for legacy INR properties.
+
+9. Testing
+
+Test combinations including:
+
+Dubai Apartment Studio for monthly rent.
+
+Dubai 2 BR Apartment for yearly rent.
+
+Dubai Villa filtered by BUA and Plot Area.
+
+Plot filtered by Plot Area.
+
+Commercial properties by each subtype.
+
+Ready and Off-plan listings.
+
+Freehold and Leasehold Sale listings.
+
+Emirate and Community combinations.
+
+Scenic property view filters.
+
+Multiple simultaneous filters.
+
+Clear-all and individual filter removal.
+
+Legacy INR listings and currency separation.
+
+Empty results, pagination and sorting.
+
+Run syntax/compilation checks and verify real API responses.
+
+10. Final Report
+
+Report:
+
+Exact files modified.
+
+Filters implemented.
+
+Backend parameters used.
+
+Currency handling.
+
+Search persistence and navigation behaviour.
+
+Tests performed and results.
+
+Unsupported filters or remaining limitations.
+
+Stop after Phase 6 and wait for review. Do not start the recommendation system.
+
+
+______________________________
+_______________________________
+Recommendation
+
+____________________________
+_____________________________
+
+hase 1 – My Preferences: Database Design & Backend APIs
+
+Implement Phase 1 of EstateHub's personalised property recommendation system.
+
+Objective
+
+Design and implement the database structure and backend APIs for users to save, retrieve, update and delete their property preferences.
+
+1. Start with an audit
+
+Inspect the existing MySQL schema, user authentication, property tables, property types, features and UAE-specific fields.
+
+Review existing backend controllers, routes, middleware and API response conventions.
+
+Reuse existing structures wherever appropriate.
+
+Do not assume column names or create duplicate functionality.
+
+2. Database design
+
+Create a suitable structure for storing user preferences.
+
+Support:
+
+Preferred emirates and communities (all 7 UAE emirates).
+
+Property types: Apartment, Villa, Plot and Commercial.
+
+Studio and bedroom configurations.
+
+Commercial subtypes: Office, Shop, Warehouse and Showroom.
+
+Listing type: Sale or Rent.
+
+Rental period: Monthly or Yearly.
+
+Minimum and maximum budget in AED.
+
+Property features and amenities.
+
+Scenic property views.
+
+Furnishing, maid's room and parking preferences.
+
+Must-have and Preferred classifications.
+
+Requirements:
+
+Support multiple selected values where appropriate.
+
+Distinguish mandatory requirements from ranking preferences.
+
+Allow users to update or remove individual preferences.
+
+Use appropriate foreign keys, indexes and constraints.
+
+Create an idempotent migration and update schema.sql.
+
+Preserve all existing data and legacy INR property compatibility.
+
+Do not store inferred behavioural preferences in the explicit preference structure.
+
+3. Backend APIs
+
+Implement authenticated APIs to:
+
+Create/save user preferences.
+
+Retrieve the current user's preferences.
+
+Update existing preferences.
+
+Delete/reset preferences.
+
+Requirements:
+
+Use the authenticated user's ID, never trust a client-supplied user ID.
+
+Validate all submitted values against existing UAE property data and supported enums.
+
+Validate budget ranges and numeric inputs.
+
+Prevent invalid Must-have/Preferred combinations.
+
+Handle missing, optional and cleared values correctly.
+
+Return consistent responses using existing backend conventions.
+
+Protect all endpoints with existing authentication middleware.
+
+4. Scope restrictions
+
+Backend and database only.
+
+Do not modify frontend screens or components.
+
+Do not implement recommendation scoring, behavioural analysis, property similarity or homepage integration.
+
+Do not modify existing property records or unrelated APIs.
+
+Do not introduce ML services or external recommendation infrastructure.
+
+5. Testing and verification
+
+Test:
+
+Creating, retrieving, updating and deleting preferences.
+
+Multiple emirates, communities, property types and features.
+
+Must-have versus Preferred classifications.
+
+Invalid enum values and budget ranges.
+
+Empty and partially completed preferences.
+
+Authentication and user data isolation.
+
+Migration idempotency.
+
+Existing API and legacy INR compatibility.
+
+Use temporary test records and clean them up afterwards.
+
+6. Final report
+
+Provide:
+
+Database design and migration details.
+
+Files created and modified.
+
+API endpoints and example request/response structures.
+
+Validation rules.
+
+Tests performed and their actual results.
+
+Any limitations or unresolved issues.
+
+Do not claim successful live database verification unless it was actually performed.
+
+Important: First audit the existing implementation, then make the smallest necessary changes. Do not overwrite or redesign working functionality unnecessarily. Complete and verify Phase 1 before proceeding to any other phase.
+
+--------------------
+
+Phase 2:
+Phase 2 – My Preferences: Frontend UI
+
+Implement the My Preferences frontend for EstateHub using the database and backend APIs completed in Phase 1.
+
+1. First audit
+
+Inspect the existing React Native/Expo project structure, navigation, profile screens, UI components, theme and API service conventions.
+
+Review Phase 1 endpoints, request/response structures and validation rules.
+
+Reuse existing components and styling.
+
+Do not duplicate backend functionality or assume API fields.
+
+2. My Preferences entry point
+
+Add a clearly accessible My Preferences option to the existing user profile.
+
+Follow existing navigation and back-navigation behaviour.
+
+Open a dedicated My Preferences screen.
+
+3. Preferences UI
+
+Organise the screen into clear sections:
+
+A. Location
+
+Multi-select all 7 UAE emirates.
+
+Allow community selection/input for each emirate.
+
+Support emirate-wide preferences without a community.
+
+Mark each selection Must-have or Preferred.
+
+B. Property Type
+
+Apartment, Villa, Plot and Commercial.
+
+Commercial subtypes: Office, Shop, Warehouse and Showroom.
+
+Allow multiple selections and individual priorities.
+
+C. Property Configuration
+
+Studio and bedroom configurations (1–20 BR).
+
+Do not allow incompatible combinations.
+
+Respect property-type restrictions.
+
+D. Budget and Listing
+
+Sale or Rent.
+
+Monthly or Yearly rental period when Rent is selected.
+
+Minimum and maximum budget in AED.
+
+Allow Must-have or Preferred priority.
+
+E. Property Requirements
+
+Minimum bathrooms.
+
+BUA and Plot Area ranges where applicable.
+
+Furnishing status.
+
+Maid's room.
+
+Parking spaces.
+
+Completion status.
+
+Ownership type.
+
+Appropriate Must-have/Preferred priority controls.
+
+F. Features and Scenic Views
+
+Load canonical amenities and scenic views from GET /api/preferences/options.
+
+Support multi-selection.
+
+Allow individual Must-have/Preferred priorities.
+
+Use backend-provided IDs and values rather than hardcoded duplicates.
+
+4. API integration
+
+Integrate with existing Phase 1 APIs:
+
+GET /api/preferences/options
+
+GET /api/preferences
+
+POST /api/preferences
+
+PUT or PATCH /api/preferences
+
+DELETE /api/preferences
+
+Individual preference item deletion where appropriate.
+
+Requirements:
+
+Use the existing authenticated API client and JWT.
+
+Load and populate previously saved preferences.
+
+Correctly distinguish omitted fields, explicit null values and empty collections.
+
+Preserve existing preferences when updating only selected sections.
+
+Save preferences to the backend; do not rely on local-only state.
+
+Refresh the UI after successful saves.
+
+5. UX and validation
+
+Use a clean, mobile-friendly interface consistent with EstateHub.
+
+Group sections logically; use expandable sections if helpful.
+
+Clearly distinguish Must-have and Preferred.
+
+Show selected values and allow users to remove individual selections.
+
+Validate budget ranges and incompatible selections.
+
+Dynamically show or hide relevant fields based on Sale/Rent and property type.
+
+Show loading, empty, success and error states.
+
+Prevent duplicate submissions.
+
+Provide Save Changes and Reset/Clear Preferences actions with suitable confirmation.
+
+Ensure keyboard-safe inputs, scrolling and Android navigation behaviour.
+
+6. Important restrictions
+
+Frontend only. Do not modify database migrations, backend controllers, routes or existing recommendation logic.
+
+Do not modify Add/Edit Property forms, PropertyCard or PropertyDetailScreen.
+
+Preserve existing profile, authentication and user-role workflows.
+
+Do not introduce new dependencies unless genuinely necessary.
+
+Do not hardcode property types, features, scenic views or enum options already provided by the backend.
+
+7. Testing and final report
+
+Verify:
+
+Opening My Preferences from the profile.
+
+Loading existing saved preferences.
+
+Creating and updating preferences.
+
+Multiple emirates, communities and property types.
+
+Must-have/Preferred selection.
+
+Studio and bedroom configurations.
+
+Sale/Rent conditional fields.
+
+Budget validation.
+
+Clearing individual and all preferences.
+
+API authentication and error handling.
+
+Android keyboard, scrolling and navigation behaviour.
+
+Run available Babel/compilation and static checks. Report actual device testing separately from automated verification.
+
+Provide:
+
+Files created and modified.
+
+Screens and components implemented.
+
+API integration details.
+
+Tests performed and results.
+
+Any unresolved issues.
+
+Important: Audit the existing project first. Make minimal, targeted changes and preserve all working functionality. Complete Phase 2 only and stop for review. Do not start Phase 3.
+
+
+----------------------
+phase 3
+
+Phase 3 — Search and Filter Activity Tracking
+
+Implement Phase 3 of EstateHub's UAE recommendation system: track authenticated users' submitted property searches and applied filter combinations.
+
+1. First: Audit the Existing Implementation
+
+Before modifying anything, inspect:
+
+SearchResultsScreen.jsx
+
+FilterScreen.jsx
+
+App.jsx
+
+Existing search/filter utilities and API calls.
+
+Backend property search controller and routes.
+
+Authentication middleware and JWT handling.
+
+Existing database schema and migration/runner conventions.
+
+Phase 1 preference tables and Phase 2 frontend integration.
+
+Understand exactly when a search is submitted, when filters are applied, and when property results are fetched.
+
+Reuse existing structures wherever appropriate. Do not assume filenames or API behaviour without inspecting the code.
+
+2. Database: Search Activity Tracking
+
+Create an idempotent migration using the existing migration pattern.
+
+Create a dedicated table, provisionally named user_search_activities, to record submitted search activity.
+
+Capture:
+
+Activity ID.
+
+User ID (linked to authenticated user).
+
+Search query, if provided.
+
+Emirate and community.
+
+Listing type: Sale/Rent.
+
+Rental period: Monthly/Yearly.
+
+Property type and commercial subtype.
+
+Minimum and maximum price.
+
+Currency code.
+
+Studio/bedroom configuration.
+
+Bathrooms/washrooms.
+
+BUA and plot-area ranges.
+
+Completion and ownership status.
+
+Furnishing, maid's room and parking filters.
+
+Selected scenic views and other submitted filters, using a suitable structured representation.
+
+Result count.
+
+Created timestamp.
+
+Design the schema carefully:
+
+Use appropriate indexes for user ID and activity timestamp.
+
+Use appropriate foreign keys and data types.
+
+Avoid unnecessarily duplicating existing lookup data.
+
+Store only submitted search criteria, not every UI interaction.
+
+Support searches returning zero results.
+
+Do not store JWTs, passwords or unnecessary personal information.
+
+Update schema.sql and create the migration runner.
+
+3. Backend API
+
+Add a dedicated authenticated endpoint:
+
+POST /api/recommendations/activity/search
+
+Requirements:
+
+Use existing JWT authentication middleware.
+
+Derive user_id exclusively from the authenticated token.
+
+Validate and normalize the submitted search criteria.
+
+Support optional search text and filter-only searches.
+
+Store the actual result count associated with the completed search.
+
+Accept zero as a valid result count.
+
+Reject invalid enum values, negative numeric values and invalid ranges.
+
+Keep activity tracking separate from user_preferences.
+
+Do not allow this endpoint to modify saved preferences.
+
+Return a clear success response.
+
+Do not change existing property search behaviour just to support tracking.
+
+4. Frontend Integration
+
+Integrate tracking into the existing search and filter submission flow.
+
+Track an activity only when:
+
+The user explicitly submits a search query.
+
+The user applies/submits a filter combination.
+
+Capture the final applied search criteria and corresponding result count.
+
+Important rules:
+
+Do NOT track every filter control change.
+
+Do NOT track when the user opens the Filter screen.
+
+Do NOT track temporary selections before Apply.
+
+Do NOT create new activity records during pagination/load-more requests.
+
+Do NOT record duplicate activities caused by React re-renders or repeated API effects.
+
+Do NOT track automatic homepage property fetching as a user search.
+
+Do NOT track unauthenticated users in this initial version.
+
+Handle tracking failures gracefully: a tracking failure must never prevent property results from loading or being displayed.
+
+Inspect how search text and applied filters are currently passed between screens. Preserve existing behaviour and avoid introducing duplicate property requests.
+
+Make sure a submitted search with zero results is still recorded.
+
+5. Activity Data Separation
+
+Keep these data sources conceptually separate:
+
+property_views: individual property page views.
+
+favorites: properties the user favourites.
+
+inquiries: user inquiry activity.
+
+user_search_activities: submitted search/filter combinations.
+
+user_preferences and its related tables: explicit saved preferences.
+
+Do not create duplicate tables for existing activity sources.
+
+Do not implement inferred interests, behaviour scoring, time decay or recommendation ranking in this phase. Those belong to later phases.
+
+6. Verification and Testing
+
+Create a dedicated verification script following existing project conventions.
+
+Test:
+
+Database
+
+Migration runs successfully.
+
+Running migration twice is safe.
+
+Correct foreign keys and indexes.
+
+Existing records and tables remain unchanged.
+
+Backend
+
+Authenticated user can record a search.
+
+User ID comes from JWT, not request body.
+
+Invalid criteria are rejected.
+
+Zero-result searches are recorded.
+
+Different users' activities remain isolated.
+
+Tracking endpoint does not modify preferences.
+
+Frontend
+
+Submitted text search is recorded.
+
+Applied filter combinations are recorded.
+
+Temporary filter changes are not recorded.
+
+Opening Filter without applying does not create a record.
+
+Pagination/load more does not create duplicate records.
+
+Automatic homepage fetching is not tracked.
+
+Tracking API failure does not break search results.
+
+Unauthenticated searches are not tracked.
+
+Verify that the stored criteria accurately match the filters actually applied to the property search.
+
+Clearly distinguish automated tests from actual Expo device tests.
+
+7. Strict Scope Restrictions
+
+Do not implement behaviour analysis or inferred user interests.
+
+Do not implement property similarity or recommendation scoring.
+
+Do not modify My Preferences UI or its existing APIs.
+
+Do not modify Add/Edit Property forms.
+
+Do not redesign PropertyCard or PropertyDetailScreen.
+
+Do not change existing search/filter functionality unnecessarily.
+
+Do not introduce unnecessary dependencies.
+
+Preserve legacy INR property search compatibility.
+
+Keep all new UAE activity data compatible with AED-based search.
+
+Do not begin Phase 4.
+
+8. Final Report
+
+After implementation, report:
+
+Files created and modified.
+
+Database migration and table structure.
+
+New endpoint and payload format.
+
+Exact frontend events that trigger tracking.
+
+Events deliberately excluded from tracking.
+
+Automated tests and results.
+
+Manual/device tests not performed.
+
+Any limitations or outstanding issues.
+
+Stop after Phase 3 and wait for review before proceeding.
+
+----------------------------------------------------------
+Phase 4:
+
+Phase 4 — Behaviour Analysis and Inferred Interests
+
+Implement Phase 4 of EstateHub's UAE recommendation system.
+
+Objective: Analyse existing user activity and generate a separate inferred-interest profile for each authenticated user. These inferred interests will later be consumed by the recommendation engine.
+
+1. Audit Existing Activity Data First
+
+Inspect the actual database schemas, backend models/controllers and existing implementations for:
+
+user_search_activities
+
+property_views
+
+favorites
+
+inquiries
+
+properties
+
+user_preferences and related tables.
+
+Understand how each activity references a user and property.
+
+Verify the actual property columns and how UAE attributes are represented.
+
+Important:
+
+property_views represents page-view analytics, not scenic property views.
+
+Scenic views are stored through property_view_options and property_view_mappings.
+
+Do not duplicate existing activity records or create replacement activity tables.
+
+Do not assume column names or enum values without inspecting the live schema.
+
+2. Design Inferred Interest Storage
+
+Create an idempotent migration using the existing migration and runner conventions.
+
+Create a dedicated table named user_inferred_interests.
+
+Suggested structure:
+
+id
+
+user_id
+
+dimension
+
+interest_value
+
+interest_score
+
+confidence_score
+
+positive_signal_count
+
+last_observed_at
+
+calculated_at
+
+created_at
+
+updated_at
+
+Use appropriate data types, foreign keys, unique constraints and indexes.
+
+Support multiple interests per user and dimension.
+
+Examples:
+
+Dimension
+
+Interest value
+
+emirate
+
+dubai
+
+community
+
+Dubai Marina
+
+property_type
+
+apartment
+
+bedrooms
+
+2
+
+listing_type
+
+rent
+
+rental_period
+
+monthly
+
+furnishing
+
+furnished
+
+feature
+
+swimming_pool
+
+scenic_view
+
+sea_view
+
+For numeric dimensions such as budget and BUA, use a suitable representation that preserves meaningful ranges rather than treating every exact numeric value as a separate categorical interest.
+
+You may introduce additional supporting tables if genuinely necessary, but avoid unnecessary complexity.
+
+Also provide a way to identify profiles requiring recalculation. Prefer a lightweight mechanism using existing user/profile data or a suitable dedicated profile-state structure.
+
+Update schema.sql.
+
+3. Activity Signal Weights
+
+Implement an initial configurable weighting system:
+
+Activity
+
+Base weight
+
+Inquiry submitted
+
+10
+
+Property favourited
+
+7
+
+Submitted search/filter
+
+4
+
+Repeated property view
+
+2
+
+Single property view
+
+1
+
+Rules:
+
+Inquiry and favourite signals should contribute the attributes of the associated property.
+
+Submitted searches should contribute the actual submitted search criteria.
+
+Property views should contribute the attributes of the viewed property.
+
+Repeated views should strengthen the relevant interests without allowing one property to dominate excessively.
+
+Avoid counting the same activity multiple times during recalculation.
+
+Do not count pagination or automatic property fetches as additional search activity.
+
+Do not interpret an absent field as a negative preference.
+
+Do not infer attributes that cannot be supported by recorded activity.
+
+Keep weights configurable in a central utility rather than scattering constants throughout the code.
+
+4. Time-Based Decay
+
+Implement exponential decay:
+
+effective_weight = base_weight × 2^(-age_days / half_life_days)
+
+Initial half-life: 30 days.
+
+Requirements:
+
+Calculate age using activity timestamps.
+
+Recent activity has greater influence.
+
+Older activity gradually loses influence.
+
+Do not abruptly delete old activity.
+
+Explicit preferences must never be affected by time decay.
+
+Keep the half-life configurable for future tuning.
+
+5. Interest Aggregation and Confidence
+
+Build a deterministic, rule-based behaviour analysis service.
+
+For each user:
+
+Retrieve relevant activity records.
+
+Resolve the associated property attributes where needed.
+
+Extract supported interest signals.
+
+Apply activity weights.
+
+Apply time decay.
+
+Aggregate scores by dimension and value.
+
+Calculate confidence.
+
+Store the resulting inferred profile.
+
+Confidence should consider:
+
+Signal strength.
+
+Number of independent signals.
+
+Recency.
+
+Consistency across different activities.
+
+A single weak property view must not produce high confidence.
+
+Repeated searches, favourites and inquiries should progressively increase confidence.
+
+Avoid allowing repeated interactions with one property to artificially inflate confidence. Deduplicate or cap contributions appropriately.
+
+Normalise scores and confidence consistently, with confidence represented on a 0–100 scale.
+
+For budget and area, derive meaningful inferred ranges from repeated submitted searches and relevant property interactions. Do not produce arbitrary exact values from insufficient evidence.
+
+If there is insufficient evidence for a dimension, leave it absent rather than inventing an interest.
+
+6. Recalculation Strategy — Hybrid
+
+Implement the agreed hybrid approach:
+
+Activity recording remains unchanged.
+
+Meaningful new activity marks the user's inferred profile as stale.
+
+Recalculate the profile when requested by the analysis service or when a suitable future recommendation workflow requires it.
+
+Periodically refresh profiles to account for time decay.
+
+Do not recalculate the complete profile for every property view or every API request.
+
+Prevent concurrent recalculations for the same user from producing duplicate or inconsistent records.
+
+Make recalculation idempotent: processing the same activity history twice must produce the same profile, assuming no new activity or time change.
+
+Use an appropriate stale-profile mechanism. Avoid modifying existing activity data to manage inferred profiles.
+
+7. Backend APIs
+
+Implement authenticated APIs under the existing recommendation routes.
+
+At minimum:
+
+GET /api/recommendations/interests
+
+Return the authenticated user's inferred interests.
+
+Include dimensions, values, scores, confidence, signal counts and calculation timestamp.
+
+Never return another user's data.
+
+Do not expose raw sensitive activity details unnecessarily.
+
+POST /api/recommendations/interests/recalculate
+
+Recalculate the authenticated user's profile.
+
+Use existing activity sources.
+
+Return the updated inferred profile.
+
+Prevent concurrent recalculation conflicts.
+
+Do not accept a client-supplied user ID.
+
+Use existing JWT authentication middleware and response conventions.
+
+Do not add public access to inferred profiles.
+
+8. Explicit Preferences Must Remain Separate
+
+This is a strict architectural requirement.
+
+Never overwrite user_preferences.
+
+Never modify Must-have or Preferred priorities.
+
+Never convert inferred interests into explicit preferences.
+
+Never treat inferred interests as hard constraints.
+
+Do not change My Preferences frontend or APIs.
+
+The future recommendation engine will combine these two independent sources.
+
+9. Verification and Testing
+
+Create a dedicated verification script following existing project conventions.
+
+Test at least:
+
+Database
+
+Migration executes successfully.
+
+Running migration twice is safe.
+
+Foreign keys and indexes are correct.
+
+Existing tables and records remain unchanged.
+
+Activity aggregation
+
+Inquiry contributes the associated property's attributes.
+
+Favourite contributes the associated property's attributes.
+
+Search activity contributes submitted criteria.
+
+Single view has weaker influence than repeated views.
+
+Repeated interactions do not cause uncontrolled score inflation.
+
+Missing attributes are not inferred.
+
+Multiple activity types combine correctly.
+
+Time decay
+
+Recent activity scores higher than older activity.
+
+Half-life calculation is correct.
+
+Changing the configured half-life changes decay appropriately.
+
+Explicit preferences remain untouched.
+
+Confidence
+
+Single weak signals produce low confidence.
+
+Repeated independent signals increase confidence.
+
+Inconsistent activity does not automatically produce high confidence.
+
+Isolation and reliability
+
+Users have separate inferred profiles.
+
+JWT determines user ID.
+
+Recalculation is idempotent.
+
+Concurrent recalculations are handled safely.
+
+Stale profiles are correctly identified.
+
+No activity records are duplicated or modified.
+
+Compatibility
+
+UAE AED activity works.
+
+Legacy INR activity remains supported without currency mixing.
+
+All seven emirates are supported.
+
+Existing property and preference functionality remains intact.
+
+Clean up temporary test data and verify that original user activity and preferences remain unchanged.
+
+10. Strict Scope Restrictions
+
+Do not implement recommendation ranking or final recommendation scoring.
+
+Do not modify homepage recommendation sections.
+
+Do not modify PropertyCard or PropertyDetailScreen.
+
+Do not modify Add/Edit Property forms.
+
+Do not modify My Preferences UI or APIs.
+
+Do not create duplicate tables for views, favourites, inquiries or searches.
+
+Do not introduce ML models or external AI API dependencies.
+
+Do not add unnecessary npm dependencies.
+
+Preserve existing UAE and legacy INR compatibility.
+
+Do not begin Phase 5.
+
+11. Final Report
+
+Report:
+
+Files created and modified.
+
+Database migration and schema.
+
+Activity sources and exact aggregation logic.
+
+Weighting and decay implementation.
+
+Confidence calculation methodology.
+
+Recalculation and stale-profile strategy.
+
+New API endpoints and example responses.
+
+Automated verification results.
+
+Manual/device tests not performed.
+
+Limitations and outstanding issues.
+
+Stop after Phase 4 and wait for review before proceeding.
+
+------------------------
+
+Phase 5: 
+
+Phase 5 — Property Similarity Calculation
+
+Implement Phase 5 of EstateHub's recommendation system: a reusable, backend-based property similarity engine using a hybrid precomputation approach.
+
+1. First audit
+
+Inspect the existing database schema, migrations, property creation/update controllers, property types, features, scenic-view mappings, and Phase 1–4 recommendation code.
+
+Reuse existing structures and conventions. Do not duplicate existing data or create unnecessary tables.
+
+2. Similarity calculation
+
+Implement a rule-based similarity score from 0–100.
+
+Compare properties using:
+
+Property type and commercial subtype.
+
+Listing type (Sale/Rent).
+
+Emirate and community.
+
+Studio/bedroom configuration.
+
+Price.
+
+BUA and plot area, depending on property type.
+
+Furnishing and completion status.
+
+Ownership type.
+
+Amenities and scenic views.
+
+Bathrooms and parking.
+
+Relevant type-specific specifications.
+
+Use different attribute weights for Apartment, Villa, Plot and Commercial properties. Define weights centrally in a configuration file so they can be adjusted later.
+
+Rules:
+
+Same property type and listing type are required.
+
+Commercial properties must have the same subtype.
+
+Never compare AED with INR.
+
+Exclude the reference property itself.
+
+Only consider eligible active properties; exclude blocked, sold and rented listings.
+
+Compare BUA only with BUA and plot area only with plot area.
+
+Do not treat missing values as zero or automatically as mismatches.
+
+Calculate the score using available comparable attributes and normalize appropriately.
+
+Use relative differences for numeric values such as price and area.
+
+Location similarity should distinguish same community, different community in same emirate, and different emirates.
+
+Do not allow missing data to artificially inflate similarity scores.
+
+3. Database storage
+
+Create an idempotent migration and runner following the existing migration conventions.
+
+Create a suitable table to store directed similarity relationships:
+
+source_property_id
+
+similar_property_id
+
+similarity_score
+
+similarity details/metadata where useful
+
+algorithm_version
+
+calculated_at
+
+Add appropriate foreign keys, uniqueness constraints and indexes.
+
+Store only the top 20 eligible similar properties per source property. Ensure stale relationships are removed when a property becomes ineligible or no longer belongs in the top results.
+
+4. Calculation and refresh
+
+Create a reusable similarity service.
+
+Calculate similarities when a new eligible property is created.
+
+Refresh similarities when relevant property attributes are updated.
+
+Refresh affected relationships when a property becomes blocked, sold, rented or otherwise ineligible.
+
+Recalculate relationships for existing eligible properties using a controlled, batched backfill.
+
+Avoid recalculating the entire inventory unnecessarily for every property update.
+
+Handle concurrent recalculations safely.
+
+Ensure failed calculations do not leave partially updated similarity records.
+
+Use transactions where appropriate.
+
+For property changes, consider both the property's own similarity list and the lists of other properties that may have been affected.
+
+5. Integration
+
+Integrate the service into existing property lifecycle flows without breaking current APIs, uploads, role permissions or legacy INR support.
+
+Keep the similarity calculation reusable by the future recommendation engine. Do not implement homepage recommendation ranking or user-specific recommendations in this phase.
+
+6. Testing and verification
+
+Test:
+
+All four property types.
+
+Commercial subtype compatibility.
+
+Sale versus Rent incompatibility.
+
+AED versus INR separation.
+
+Numeric price and area similarity.
+
+Missing attributes.
+
+Amenities and scenic-view overlap.
+
+Exclusion of inactive properties.
+
+Exclusion of the source property.
+
+Top-20 limit and ranking order.
+
+Create/update/status-change refresh behaviour.
+
+Backfill and repeat-run idempotency.
+
+Concurrent execution and failure recovery.
+
+Legacy property compatibility.
+
+Use temporary test records and clean them up. Verify database state before and after testing.
+
+Restrictions
+
+Do not modify My Preferences or inferred-interest calculations.
+
+Do not change existing scoring weights from Phase 4.
+
+Do not implement the final hybrid recommendation engine yet.
+
+Do not modify frontend files or UI.
+
+Do not introduce unnecessary npm dependencies.
+
+Preserve all existing APIs and workflows.
+
+Do not assume legacy property data is accurate or automatically convert it.
+
+At completion, report every file created/modified, migration details, similarity formula and weights, lifecycle integration points, test results, and any limitations.
+
+Stop after Phase 5 and wait for review.
+
+--------------------------------------------------------
+
+Phase 6:
+
+Phase 6 — Hybrid Recommendation Engine
+
+Implement Phase 6 of EstateHub's recommendation system: a backend hybrid recommendation scoring engine combining explicit user preferences, inferred behavioural interests, and precomputed property similarities.
+
+1. Audit Existing Implementation First
+
+Inspect and reuse:
+
+Phase 1: user_preferences and all normalized preference tables, including Must-have/Preferred priorities.
+
+Phase 3: user_search_activities.
+
+Phase 4: user_interest_profiles, user_inferred_interests, behaviour analysis configuration and service.
+
+Phase 5: property_similarities, similarity configuration and service.
+
+Existing property eligibility, UAE property fields, currency formatter conventions and database access patterns.
+
+Understand actual schemas and data before coding. Do not duplicate existing logic or tables.
+
+2. Recommendation Eligibility — Hard Constraints
+
+Before scoring, identify eligible candidate properties.
+
+Only active properties.
+
+Exclude the reference property itself.
+
+Exclude properties already favourited by the user from the main recommendation feed.
+
+Exclude incompatible currencies (AED and INR must remain separate).
+
+Enforce every explicit Must-have preference as a hard constraint.
+
+Must-have location, property type, listing type, configuration and budget must never be violated.
+
+Correctly interpret multiple selected locations and property types as alternatives within each category, not as requirements that every candidate must satisfy simultaneously.
+
+Apply rental-period compatibility for rental preferences.
+
+Respect Studio versus bedroom configuration.
+
+Handle type-specific requirements correctly: Plot, Commercial, Apartment and Villa.
+
+Never interpret missing values as zero or assume a missing property attribute satisfies a Must-have requirement.
+
+If no property satisfies all Must-have requirements, return no violating recommendations. Do not silently relax them.
+
+3. Hybrid Scoring Engine
+
+Implement configurable, normalized scoring from 0–100 for eligible properties.
+
+Combine the following components:
+
+A. Explicit Preferred Preferences
+
+Match Preferred locations, types, configuration, budget, features, views and other optional requirements.
+
+Must-have preferences are already enforced as hard constraints and must not be treated as additional ranking bonuses.
+
+Explicit preferences should have stronger influence than inferred interests.
+
+B. Inferred Behavioural Interests
+
+Reuse stored Phase 4 interests and their normalized/confidence scores.
+
+Account for confidence so weak inferred interests cannot dominate.
+
+Use Phase 4's existing signal weighting and decay results. Do not recalculate or redefine them here.
+
+Keep AED and INR budget interests separate.
+
+Missing or stale inferred profiles should be handled gracefully.
+
+C. Property Similarity
+
+Reuse Phase 5 precomputed similarity relationships.
+
+Derive relevance from properties the user has favourited, repeatedly viewed or inquired about.
+
+Stronger interactions should contribute more than a single view.
+
+Use existing Phase 4 signal strengths where appropriate.
+
+Do not recommend the source property itself.
+
+Favourited properties remain excluded from the main feed, but their similar properties can be recommended.
+
+D. General Discovery
+
+Provide a baseline discovery score for users with limited or no personalisation data.
+
+Keep recommendations relevant to UAE inventory and selected currency scope.
+
+Do not make unsupported assumptions about user preferences.
+
+Use centralized configurable component weights. Normalize component scores consistently so missing components do not unfairly penalize or inflate results.
+
+Suggested starting balance:
+
+Explicit Preferred preferences: 40%
+
+Inferred interests: 30%
+
+Property similarity: 25%
+
+General discovery: 5%
+
+These are initial configurable weights, not permanent values. Renormalize across available components when a component has no usable data. Preserve hard Must-have constraints regardless of scoring.
+
+4. Diversity and Exposure Rules
+
+Implement reusable ranking utilities for:
+
+Avoiding excessive recommendations from the same building.
+
+Introducing community diversity without sacrificing relevance.
+
+Reducing exposure to recently viewed properties.
+
+Temporarily reducing exposure to properties with submitted inquiries.
+
+Avoiding repeated exposure of the same properties.
+
+Keeping favourited properties excluded from the main feed.
+
+Do not permanently exclude recently viewed or inquired properties.
+
+Do not implement the user feedback feature in this phase; that belongs to Phase 8.
+
+5. Recommendation Explanations
+
+Generate one short, evidence-based explanation per recommended property.
+
+Examples:
+
+Matches your preferred location.
+
+Within your preferred budget.
+
+Based on your recent searches.
+
+Similar to properties you favourited.
+
+Only return explanations supported by actual scoring contributions. Never invent reasons or expose sensitive behavioural details.
+
+6. Engine Architecture
+
+Create a reusable service that:
+
+Accepts an authenticated user ID and recommendation context.
+
+Retrieves preferences, inferred interests, activity signals and similarity data efficiently.
+
+Applies hard eligibility constraints first.
+
+Calculates normalized component scores.
+
+Produces an overall recommendation score.
+
+Applies diversity and exposure rules.
+
+Returns ranked property IDs with score breakdown and explanation metadata.
+
+Keep scoring, eligibility, diversity and explanation generation separated into maintainable modules where appropriate.
+
+Do not introduce unnecessary dependencies.
+
+7. Caching and Performance
+
+Prepare the engine for later recommendation API and homepage integration.
+
+Avoid repeated unnecessary database queries.
+
+Use batch retrieval rather than N+1 queries.
+
+Avoid recalculating Phase 4 interests or Phase 5 similarities inside every recommendation request.
+
+Respect existing refresh/stale mechanisms.
+
+Do not introduce an independent cache invalidation architecture that conflicts with later phases.
+
+Document which data changes should invalidate recommendation results.
+
+8. Testing and Verification
+
+Test at minimum:
+
+User with no preferences or activity.
+
+User with Must-have and Preferred preferences.
+
+Multiple Must-have locations and property types.
+
+Must-have budget and listing type enforcement.
+
+Studio and bedroom configuration.
+
+Different property types and commercial subtypes.
+
+Strong versus weak inferred interests.
+
+Stale or missing inferred-interest profiles.
+
+Favourites, inquiries and repeated views.
+
+Similarity-based recommendations from Phase 5.
+
+AED/INR separation.
+
+No eligible property satisfying Must-have constraints.
+
+Missing property attributes.
+
+Recently viewed and inquired exposure reduction.
+
+Building/community diversity.
+
+Explanation correctness.
+
+Deterministic ranking for identical input data.
+
+User isolation and SQL parameterization.
+
+Performance with larger candidate inventories.
+
+Use temporary test records and clean them up. Verify baseline database counts after tests.
+
+Restrictions
+
+Do not modify Phase 1 preference schema or APIs unless a genuine blocking defect is found; report it before making changes.
+
+Do not modify Phase 3 activity tracking.
+
+Do not change Phase 4 signal weights, decay or confidence formulas.
+
+Do not change Phase 5 similarity formulas, weights or database structures.
+
+Do not create duplicate tracking or preference tables.
+
+Do not implement homepage UI or frontend changes.
+
+Do not implement the final recommendation API in this phase.
+
+Do not implement feedback controls or privacy settings yet.
+
+Preserve legacy INR compatibility and all existing application workflows.
+
+At completion, report:
+
+Files created and modified.
+
+Final scoring formula and component weights.
+
+Hard eligibility rules.
+
+How multiple Must-have/Preferred selections are interpreted.
+
+How each source contributes to ranking.
+
+Diversity and exposure implementation.
+
+Explanation-generation rules.
+
+Test results and any limitations.
+
+Stop after Phase 6 and wait for review before proceeding to Phase 7.
+
+-------------------------------------
+
+Phase 7
+
+Phase 7: Recommendation API & Homepage Integration
+
+Implement Phase 7 of EstateHub's UAE recommendation system. The database, My Preferences, search activity tracking, inferred interests, property similarity, and Phase 6 hybrid recommendation engine are already implemented.
+
+1. Audit Before Implementation
+
+Inspect and understand:
+
+hybridRecommendationService.js and all Phase 6 engine modules.
+
+Phase 1 preference APIs and Phase 4 inferred-interest APIs.
+
+Phase 5 property similarity tables/service.
+
+Existing authentication middleware and API response conventions.
+
+Homepage screen/component, property card component, navigation, API client, and existing property loading/pagination logic.
+
+Use the existing architecture and conventions. Do not duplicate or rewrite completed phases.
+
+2. Backend Recommendation API
+
+Create a dedicated authenticated recommendation endpoint:
+
+GET /api/recommendations
+
+Support:
+
+limit (default 10, maximum 20).
+
+offset (default 0).
+
+exclude_ids for properties already returned in the current recommendation feed, to prevent duplicates across pages.
+
+Optional refresh parameter to request a fresh recommendation calculation.
+
+Requirements:
+
+Use the authenticated user ID from JWT only.
+
+Retrieve the user's explicit preferences and stored inferred interests.
+
+Reuse the Phase 6 hybrid recommendation engine for eligibility, scoring, ranking, diversity, exposure and explanations.
+
+Use actual database data for favourites, inquiries, views and similar-property relationships.
+
+Do not recalculate inferred interests on every recommendation request.
+
+Apply all Must-have constraints before scoring. Never relax them.
+
+Preserve the existing currency separation and UAE/AED behaviour.
+
+Return only active, eligible properties.
+
+Exclude properties already returned through exclude_ids.
+
+Return fewer results when fewer eligible properties exist. Never fill the response with ineligible properties.
+
+Suggested response structure:
+
+success
+
+data: recommended property objects, including the fields required by the existing PropertyCard.
+
+recommendation_reason: one supported explanation per property.
+
+pagination: limit, offset, returned count, has_more.
+
+meta: recommendation source/profile status where useful.
+
+Use the existing API response conventions if they differ from this suggested structure.
+
+3. Pagination and Duplicate Prevention
+
+The homepage should initially load 10 recommendations and load 10 more when requested.
+
+Ensure:
+
+No duplicate property IDs across pages.
+
+Page 2 does not simply repeat page 1.
+
+has_more is accurate.
+
+Loading more does not clear existing recommendations.
+
+Refresh resets the feed and starts from the first page.
+
+Repeated requests with the same inputs should produce deterministic ordering where possible.
+
+Do not introduce an unsafe or unreliable pagination mechanism. If the existing engine needs adjustments for stable pagination, make the smallest necessary change and explain it.
+
+Do not add impression tracking or a new database table in this phase unless a genuine technical blocker is found. Document any limitation.
+
+4. Homepage Integration
+
+Add a Recommended for You section to the existing EstateHub homepage.
+
+Requirements:
+
+Display it prominently without disrupting existing homepage sections.
+
+Use the existing PropertyCard component and current navigation to PropertyDetailScreen.
+
+Show the engine-provided explanation subtly on each recommended card.
+
+Do not display recommendation explanations on ordinary search-result cards.
+
+Maintain existing property-card behaviour, currency formatting, favourite actions and navigation.
+
+Add a See All option only if it fits the existing navigation structure and can reuse the same recommendation API.
+
+Ensure the section works with the existing UAE property fields and legacy INR records without currency mixing.
+
+5. UI States
+
+Handle:
+
+Initial loading.
+
+Loading more.
+
+Successful recommendations.
+
+No eligible recommendations.
+
+API/network errors.
+
+Retry.
+
+Pull-to-refresh or the existing homepage refresh mechanism.
+
+If a user has no preferences or behaviour history, the Phase 6 general-discovery fallback should still provide recommendations when eligible UAE properties exist.
+
+If personalisation is disabled or no eligible properties exist, follow the existing agreed general-discovery behaviour. Do not invent fallback rules that violate Must-have constraints.
+
+6. Refresh and Cache Behaviour
+
+Respect the invalidation requirements documented in Phase 6.
+
+At minimum:
+
+Refresh recommendations after the user changes preferences.
+
+Refresh after relevant favourite or inquiry activity when the homepage is revisited or refreshed.
+
+Do not perform expensive full recommendation calculations repeatedly during ordinary component re-renders.
+
+Avoid duplicate API calls caused by navigation or React lifecycle behaviour.
+
+Reuse existing caching infrastructure if available.
+
+Do not introduce a complex new caching system in this phase; Phase 8 will handle caching and feedback more comprehensively.
+
+7. Testing and Verification
+
+Create a dedicated Phase 7 verification script.
+
+Test:
+
+Authenticated and unauthenticated API access.
+
+New user with no preferences or activity.
+
+User with explicit preferences.
+
+User with inferred interests.
+
+Must-have constraints respected.
+
+No eligible results.
+
+AED/INR separation.
+
+First page and subsequent pages.
+
+No duplicate IDs across pages.
+
+Accurate has_more and returned counts.
+
+Refresh behaviour.
+
+Property details and explanation fields.
+
+Existing homepage sections and property navigation remain functional.
+
+No repeated recommendation API calls caused by rendering.
+
+Existing Phase 6 regression tests still pass.
+
+Run Babel/AST checks and relevant backend/API tests. Use temporary test data and clean it up.
+
+8. Scope Restrictions
+
+Do not redesign or rewrite the Phase 6 recommendation algorithm.
+
+Do not modify My Preferences functionality or its database schema.
+
+Do not modify search/filter behaviour.
+
+Do not change property creation/edit forms, PropertyCard styling beyond what is necessary, or PropertyDetailScreen functionality.
+
+Do not introduce ML or external AI APIs.
+
+Do not add impression tracking, feedback controls or privacy-management UI; those belong to Phase 8.
+
+Do not modify unrelated features or add unnecessary dependencies.
+
+Preserve all existing user, agent and builder workflows.
+
+9. Final Report
+
+Provide:
+
+Files created and modified.
+
+API endpoint and response structure.
+
+How the homepage fetches and paginates recommendations.
+
+How duplicate prevention works.
+
+How the Phase 6 engine is reused.
+
+Tests performed and exact results.
+
+Any limitations or deferred work.
+
+Stop after Phase 7. Do not start Phase 8.
+--------------
+
+Phase 8:
+
+Phase 8: Recommendation Feedback, Privacy Controls & Caching
+
+Implement Phase 8 of EstateHub's UAE recommendation system.
+
+Phases 1–7 are completed. The application already has:
+
+My Preferences (explicit preferences).
+
+Search activity tracking.
+
+Inferred interests and scheduled refresh.
+
+Property similarity calculation.
+
+Phase 6 hybrid recommendation engine.
+
+Phase 7 recommendation API and homepage integration.
+
+Your first task is to audit these implementations and understand their existing schemas, APIs, services, authentication, and frontend conventions.
+
+Do not duplicate existing functionality or redesign the recommendation engine.
+
+1. Property Recommendation Feedback
+
+Implement two feedback actions for authenticated users:
+
+A. Not Interested
+
+When a user marks a recommended property as Not Interested:
+
+Temporarily suppress that property from their recommendations.
+
+Reduce the ranking of similar properties for that user.
+
+Do not permanently exclude the property.
+
+Store the feedback with a timestamp and configurable suppression/decay period.
+
+Avoid duplicate feedback records for the same user and property.
+
+Allow the user to undo this action.
+
+B. Show Me More Like This
+
+When a user selects Show Me More Like This:
+
+Increase the influence of similar properties in future recommendations.
+
+Reuse Phase 5 property_similarities.
+
+Integrate the feedback signal into the existing Phase 6 similarity component.
+
+Do not bypass Must-have constraints or currency eligibility.
+
+Avoid allowing one feedback action to dominate the entire recommendation feed.
+
+Allow the user to undo this action.
+
+Feedback Rules
+
+Feedback must be user-specific.
+
+Validate property IDs and feedback types.
+
+Do not allow feedback on invalid or unavailable properties.
+
+Keep feedback separate from explicit preferences and inferred interests.
+
+Do not interpret Not Interested as a permanent preference change.
+
+Ensure feedback actions do not create duplicate records.
+
+2. Feedback API
+
+Create authenticated endpoints following existing API conventions.
+
+Support:
+
+Submit or update feedback for a property.
+
+Undo/remove feedback for a property.
+
+Retrieve the user's active feedback where necessary.
+
+Derive user ID from JWT, never from client input.
+
+Use appropriate validation, transaction handling and indexes.
+
+3. Privacy and Personalisation Controls
+
+Implement user-accessible controls for the following:
+
+A. Clear Activity History
+
+Allow users to clear recommendation-tracking activity, including:
+
+Recorded property-view activity used for recommendation purposes.
+
+Submitted search/filter activity.
+
+Other recommendation-specific behavioural tracking, if introduced.
+
+Important:
+
+Do NOT delete business records such as favourites, inquiries, chats, messages or property requests.
+
+Do NOT delete explicit My Preferences.
+
+Clearly explain what will be cleared before confirmation.
+
+Ensure affected inferred-interest profiles are marked stale or reset appropriately.
+
+B. Reset Inferred Interests
+
+Allow users to reset their inferred recommendation profile.
+
+This must:
+
+Delete or reset inferred-interest records and associated profile state.
+
+Preserve explicit My Preferences.
+
+Preserve favourites, inquiries and other business records.
+
+Allow interests to be inferred again from future activity.
+
+C. Disable Personalisation
+
+Allow users to enable or disable personalised recommendations.
+
+When disabled:
+
+Do not use explicit preferences, inferred interests, behavioural signals or personalised similarity anchors for ranking.
+
+Return a general UAE discovery feed using the existing general-discovery component.
+
+Continue enforcing basic eligibility, active listing and currency rules.
+
+Do not delete the user's saved preferences or historical data.
+
+When re-enabled, personalisation can resume using retained data, subject to any previous reset/clear actions.
+
+Store this setting persistently per user.
+
+4. Privacy API
+
+Implement authenticated endpoints for:
+
+Get recommendation privacy settings.
+
+Update personalisation enabled/disabled.
+
+Clear recommendation activity history.
+
+Reset inferred interests.
+
+Requirements:
+
+Use JWT user identity.
+
+Require appropriate confirmation for destructive actions at the frontend.
+
+Make operations idempotent where possible.
+
+Use transactions where multiple related tables are modified.
+
+Handle partial failures safely.
+
+Return clear success/error responses.
+
+5. Database Design and Migration
+
+Audit existing Phase 1–7 tables before adding new tables or columns.
+
+Add only what is necessary.
+
+Potential requirements:
+
+Per-user property feedback records with unique user/property constraint, feedback type and timestamps.
+
+Per-user personalisation setting.
+
+Appropriate indexes and foreign keys.
+
+Create an idempotent migration using the existing numbered migration and Node runner pattern.
+
+Update schema.sql.
+
+Use the existing signed integer/FK conventions and InnoDB.
+
+Do not modify or delete existing data unnecessarily.
+
+6. Integrate Feedback into the Recommendation Engine
+
+Modify the smallest necessary part of the Phase 6/7 implementation.
+
+Ensure:
+
+Not Interested properties are excluded while suppression is active.
+
+Similar properties receive an appropriate negative ranking adjustment.
+
+Show Me More Like This increases similarity influence in a controlled way.
+
+Undo immediately removes the relevant feedback effect.
+
+Personalisation-disabled users receive general discovery results.
+
+All Must-have constraints remain enforced.
+
+AED/INR separation remains enforced.
+
+Feedback does not overwrite explicit preferences or inferred interests.
+
+Keep feedback weights configurable rather than scattering hardcoded values across the codebase.
+
+Document how feedback influences ranking and how its effect decays.
+
+7. Recommendation Caching
+
+Audit the existing recommendation API and available caching infrastructure first.
+
+Implement an appropriate cache strategy to reduce repeated expensive recommendation calculations.
+
+Requirements:
+
+Cache results per user and relevant recommendation context.
+
+Prevent one user's cached results from being returned to another user.
+
+Respect currency scope, pagination and exclusion IDs.
+
+Do not serve stale results after important changes.
+
+Avoid caching incomplete or failed recommendation calculations.
+
+Use sensible expiration and bounded memory/storage.
+
+Prevent cache stampedes where practical.
+
+Do not introduce Redis or another external dependency unless the existing architecture genuinely requires it.
+
+Invalidate or refresh relevant cached results after:
+
+My Preferences are created, updated or deleted.
+
+Inferred interests are recalculated or reset.
+
+Recommendation feedback is submitted, updated or undone.
+
+Activity history is cleared.
+
+Personalisation is enabled or disabled.
+
+Relevant favourite or inquiry activity changes the recommendation context.
+
+Recommendation-relevant property data changes.
+
+Do not invalidate every user's entire cache unnecessarily when a user-specific invalidation is sufficient.
+
+Document cache keys, TTL, invalidation triggers and limitations.
+
+8. Frontend Integration
+
+Add the following controls using existing EstateHub design conventions.
+
+A. Property Recommendation Feedback
+
+On recommended property cards, provide a subtle and accessible way to:
+
+Select Not Interested.
+
+Select Show Me More Like This.
+
+Undo or change existing feedback.
+
+Avoid cluttering the card. Use an appropriate menu or existing interaction pattern.
+
+Do not add these controls to ordinary search-result cards unless there is an existing shared interaction that can safely distinguish recommendation context.
+
+B. Recommendation Privacy Settings
+
+Add a suitable section under Profile/Settings for:
+
+Personalised Recommendations toggle.
+
+Clear Activity History.
+
+Reset Inferred Interests.
+
+Provide a short explanation for each control.
+
+For Clear Activity History and Reset Inferred Interests:
+
+Show a confirmation dialog describing exactly what will happen.
+
+Prevent accidental repeated submissions.
+
+Show loading, success and failure states.
+
+Refresh recommendation data after successful completion.
+
+Do not remove or reset My Preferences when clearing activity or inferred interests.
+
+9. Testing and Verification
+
+Create a dedicated Phase 8 verification script.
+
+Test at minimum:
+
+Feedback
+
+Authenticated and unauthenticated access.
+
+Valid and invalid property IDs.
+
+Not Interested suppression.
+
+Similar-property negative influence.
+
+Show Me More Like This influence.
+
+Undo feedback.
+
+Duplicate submission handling.
+
+Feedback isolation between users.
+
+Feedback does not violate Must-have constraints.
+
+Privacy
+
+Clear activity history removes only recommendation-tracking data.
+
+Favourites and inquiries remain unchanged.
+
+Explicit preferences remain unchanged.
+
+Reset inferred interests preserves explicit preferences.
+
+Personalisation disabled returns general discovery.
+
+Re-enabling personalisation works correctly.
+
+User isolation and authentication.
+
+Caching
+
+Repeated identical requests use valid cached results.
+
+Different users cannot share cached results.
+
+Different currency scopes do not mix.
+
+Pagination and exclusions remain correct.
+
+Relevant mutations invalidate the appropriate cache.
+
+Failed requests do not populate cache.
+
+Cache expiration works.
+
+Regression
+
+Phase 1–7 APIs and tests remain functional.
+
+Existing homepage and My Preferences functionality remain intact.
+
+AED/INR compatibility remains intact.
+
+Existing user, agent and builder workflows remain unaffected.
+
+Run backend syntax checks, frontend Babel/AST checks and relevant regression suites.
+
+Use temporary test data and clean it up. Verify database counts and existing records remain unchanged apart from intended test effects.
+
+10. Final Report
+
+Provide:
+
+Files created and modified.
+
+Database migration and new schema details.
+
+Feedback API and behaviour.
+
+How feedback affects ranking.
+
+Privacy APIs and exact data affected by each action.
+
+Personalisation enable/disable behaviour.
+
+Cache architecture, TTL and invalidation strategy.
+
+Frontend integration.
+
+Exact test results and regression results.
+
+Limitations or deferred work.
+
+Stop after Phase 8. Do not start Phase 9.
+
+------------
+
+Phase 9:
+Phase 9: Recommendation System — Testing, Optimisation & Final Validation
+
+Perform a comprehensive end-to-end audit of the EstateHub recommendation system implemented across Phases 1–8.
+
+1. Audit Before Testing
+
+Inspect the actual implementation, database schema, migrations, backend APIs, frontend integration, and existing verification scripts.
+
+Review:
+
+Phase 1–2: My Preferences database, APIs and frontend.
+
+Phase 3: Search/filter activity tracking.
+
+Phase 4: Behaviour analysis, inferred interests and scheduled refresh.
+
+Phase 5: Property similarity calculation and refresh lifecycle.
+
+Phase 6: Hybrid recommendation engine.
+
+Phase 7: Recommendation API and HomeScreen integration.
+
+Phase 8: Feedback, privacy controls and caching.
+
+Do not assume previous phase reports guarantee correctness. Verify the actual code.
+
+2. End-to-End Functional Testing
+
+Test the complete user journey:
+
+New user with no preferences or activity receives general UAE recommendations.
+
+User saves Must-have and Preferred preferences; recommendations reflect them correctly.
+
+User browses properties, submits searches, favourites properties and sends inquiries.
+
+Behaviour analysis correctly infers interests using the agreed weights and 30-day decay.
+
+Similar properties are calculated and refreshed after relevant property changes.
+
+Hybrid recommendations combine explicit preferences, inferred interests, similarity and general discovery.
+
+Homepage loads recommendations, supports pagination, refresh and duplicate prevention.
+
+Feedback changes recommendations and can be undone.
+
+Privacy settings correctly affect personalisation and stored activity.
+
+Verify that Must-have conditions are never violated and that Preferred conditions influence ranking rather than acting as hard filters.
+
+3. Recommendation Quality & Ranking
+
+Test these scenarios:
+
+Cold-start users.
+
+Users with only explicit preferences.
+
+Users with only behavioural activity.
+
+Users with both.
+
+Conflicting explicit preferences and behavioural interests.
+
+Sparse property data and missing attributes.
+
+Multiple emirates, communities and property types.
+
+Studio, residential, plot and commercial listings.
+
+Sale and monthly/yearly rental listings.
+
+AED and legacy INR separation.
+
+No eligible properties.
+
+Limited exact matches and relevant alternatives.
+
+Verify:
+
+Exact matches rank ahead of alternatives.
+
+Must-have constraints are never relaxed.
+
+Multiple selections follow the intended OR/AND rules.
+
+Diversity does not excessively reduce relevance.
+
+Favourites, recent views and inquiries receive the intended exposure treatment.
+
+Explanation labels are supported by actual ranking contributions.
+
+No inactive, blocked, sold or rented properties are incorrectly recommended.
+
+Do not arbitrarily change scoring weights. Recommend changes only when test evidence demonstrates a problem.
+
+4. API, Security & Data Integrity
+
+Test:
+
+Authentication and user isolation across every recommendation-related endpoint.
+
+Invalid IDs, malformed filters, negative values and invalid enum values.
+
+Attempts to access or modify another user's preferences, activity, feedback or privacy settings.
+
+SQL injection protection and parameterised queries.
+
+Correct transaction handling and rollback.
+
+Foreign-key integrity and duplicate prevention.
+
+Concurrent preference updates and interest recalculations.
+
+Cache isolation between users and currencies.
+
+Verify that clearing activity history does not delete favourites, inquiries, chats, messages, property requests or explicit preferences.
+
+Verify that resetting inferred interests does not reset the activity-clearing cutoff or delete business records.
+
+5. Cache & Scheduler Validation
+
+Audit:
+
+Cache key correctness and user isolation.
+
+TTL and maximum cache size.
+
+Cache invalidation after preference, activity, feedback, privacy and inventory changes.
+
+Concurrent requests and cache stampede protection.
+
+Stale recommendation prevention.
+
+Interest refresh scheduler overlap, batching, failure recovery and multi-instance locking.
+
+Document the limitations of the current in-process cache and similarity refresh queue. Do not introduce Redis or another infrastructure dependency in this phase.
+
+6. Performance Testing
+
+Measure and report:
+
+Recommendation engine execution time.
+
+Recommendation API response time.
+
+Database query count and expensive queries.
+
+Pagination performance.
+
+Similarity calculation and refresh performance.
+
+Behaviour recalculation performance.
+
+Use realistic test inventories where practical. Identify missing indexes, N+1 queries, unnecessary repeated queries and inefficient processing.
+
+Make only safe, evidence-based optimisations. Do not sacrifice recommendation correctness for speed.
+
+7. Frontend Validation
+
+Audit My Preferences, HomeScreen recommendation cards, feedback actions and Recommendation Privacy settings.
+
+Check:
+
+Correct API integration and authentication.
+
+Loading, empty, error and retry states.
+
+Pagination and duplicate prevention.
+
+Feedback state consistency after app restart or screen refresh.
+
+Undo feedback behaviour.
+
+Privacy controls and confirmation dialogs.
+
+Navigation and keyboard behaviour.
+
+No regression to ordinary property search, filters, cards, details, favourites or existing user/agent/builder workflows.
+
+Run Expo/Babel checks and available UI tests. If an actual device or emulator is available, perform manual UI testing. Clearly identify anything that could not be tested.
+
+8. Regression & Migration Testing
+
+Run all existing verification scripts for Phases 1–8, including:
+
+Preferences and API tests.
+
+Search activity tracking tests.
+
+Behaviour analysis and scheduler tests.
+
+Property similarity tests.
+
+Hybrid recommendation engine tests.
+
+Recommendation API and pagination tests.
+
+Feedback, privacy and cache tests.
+
+Clear Activity History semantics tests.
+
+Verify migration idempotency where safe. Do not reset, overwrite or delete existing user data.
+
+Use temporary test users/properties where needed. Capture baseline row counts and clean up all test data. Do not perform destructive tests on real user records.
+
+9. Fixing Confirmed Defects
+
+If a genuine defect is found:
+
+Explain the defect and its impact.
+
+Make the smallest safe correction.
+
+Add or update a regression test.
+
+Re-run the affected tests and relevant earlier-phase regression suites.
+
+Pay particular attention to these previously identified limitations:
+
+Phase 7 pagination: verify has_more and total_eligible correctly account for excluded IDs and already-returned recommendations.
+
+Phase 8 feedback: verify feedback state is restored correctly after app restart or a fresh feed request.
+
+Phase 5 similarity refresh: document the recovery behaviour if an in-process continuation queue is interrupted.
+
+Phase 6 legacy INR: verify currency separation and document any remaining personal-preference limitations.
+
+Do not rewrite working modules, redesign the recommendation architecture, add new features, or introduce new dependencies without a demonstrated need.
+
+10. Final Report
+
+Provide a detailed report containing:
+
+Files inspected, created and modified.
+
+Tests executed and exact pass/fail counts.
+
+End-to-end scenarios verified.
+
+Recommendation quality findings.
+
+API/security/data-integrity findings.
+
+Performance measurements and optimisations.
+
+Frontend/device testing results.
+
+Confirmed defects and fixes.
+
+Remaining limitations and technical debt.
+
+Final readiness assessment.
+
+Clearly separate:
+
+Passed and verified.
+
+Fixed and re-tested.
+
+Not tested due to environment limitations.
+
+Remaining issues requiring future work.
+
+Important constraints:
+
+EstateHub is a UAE-focused real-estate application.
+
+Preserve AED/UAE behaviour and legacy INR compatibility.
+
+Preserve all existing user, agent and builder workflows.
+
+Do not modify unrelated property functionality.
+
+Do not assume a test passed unless it was actually executed.
+
+Do not start another feature-development phase.
+
+The objective is to establish whether the complete recommendation system from Phases 1–8 is reliable, secure, performant and ready for practical testing

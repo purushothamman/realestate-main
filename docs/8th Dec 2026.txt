@@ -1,0 +1,301 @@
+8th Dec 2026
+app.json
+
+remove // "edgeToEdgeEnabled": true,
+-----------------------
+.env to root: 
+EXPO_PUBLIC_API_URL=http://10.10.122.31:5000/api
+
+
+
+
+____________________________________
+Changes
+___________________________
+Done: 
+14. Favorite page
+
+16. 
+17.
+ - Chatscreen: 
+  Chat ui, 
+5. already Working
+15
+9
+- added AllPropertiesScreen where we can scroll properties liek Airbnb
+
+7. Save count
+23.PROFILE SCREEN — PROFILE PICTURE NOT REFRESHING
+
+
+To Do :
+18,19, 6 
+and when user send request builder & agent should see ^1 on chat.
+Chatscreen: ^1 should appear for new messages and inside on chats accept or reject option, should appear for builder & agent
+ 
+
+__________
+new:
+Done.
+Profile screen: 
+fix this:
+after updating the profile pic its getting updated in the backend and also in database but the updated new profile is not showing the UI in profile screen.
+Builder: 
+- in add new property , in 'City/Area' use the same api that we used for agent's add new listing.
+
+- after agent sends request :
+1. on dashboard in 'pending inquiries' that request should appear (similar to as users requests comes) 
+
+
+2. on the notification icon, human icon should as happens on Instagram when someone sends a request to us. but on insta its in red so here it should be like our theme
+
+and should we keep this: 
+'1' should appear on the notification icon on the home page.( the no. increases after per requests)
+
+- Dot and number both are appearing with is making the ui looks bad, 
+we should keep one
+
+Agent: 
+There should be an page where all the builders are listed, and agent can send request to those builders
+similarly for builders: there should be a page where all the agents are listed, and builder can appoint them
+
+currently agent can only see builder while adding property.
+
+To Do: 
+(Recommendation system:
+From use buyer history it should Recommend 
+
+Behaviour analysis of buyer accoridnf to location , price and features of property 
+)
+
+1. Recommendation System
+
+1.1 
+Search page is like this , everything is seen very enlarged and the there seems a bit extra space on the top , above the EstateHub. Fix this ui best mobile
+
+We need to make a recommendation system. 
+for that i have some idea , 
+first: based on what the user searches on the search page e.g Location, price, features or BHKs based on that we should recommend the user some properties
+
+
+second : this is similar to first but here user doesn't explicitly searches on search page rather it saves, view some types on properties and based on this , behaviour of user, we should recommend him properties.
+
+one thing we can also add is recommend user properties that are near to his location
+
+there a section in the homepage as 'Recommended for You' we can recommend properties here.
+
+i have just a rough idea of recommendation system to add in our app, but you suggest how this happens on advance level, like on Netflix or amazon or other realestate app. 
+
+but for this firstly we need to add more details when agent/builder list a property
+currently it has only these:
+Property Title *
+e.g., Modern Luxury Villa
+Property Type *
+Property Status *
+Location Details
+City / Area *
+
+Address *
+e.g., 123 Main Street
+Pincode *
+e.g., 400001
+Pricing & Size
+Price * 
+$2,450,000
+Area (sq ft) *
+4,200
+Property Images
+Add up to 6 images • First image will be cover photo
+
+Description (Optional)
+Amenities (Optional)
+wifi, gym , parking, etc
+
+
+
+but in property detail page it automatically takes: 3 Bedrooms, 2 Bathrooms and 2021 Built, whereas these are not present in listing property page so we need to fix that ,
+By giving option in Addproperty page that how many BHKs are there,
+or  we can do it give option in Addproperty no of beds, kitchen, bathrooms , suggest what best and used by most realestate app/sites.
+
+Also the Property type that is Apartment , villa , plot or commercial it is not showing in property card and in propertydetail page , we need to fix this also
+
+Look i want to add recommendation system in our app and giving this who instruction you tell me how can you implement this step by step
+
+and give prompt for each step , one after another after i press next.
+  
+
+------------------------
+1. for rent , for sale is in image with green bg 
+2. Apartement specification should come in description  
+
+1.
+now property card looks like this, in the green bg instead of property type i want it to be rent or sale since in the property detail page the green bg has property type(which is what i want).
+Also now its showing 3 bedroom (icon) and 3 bathroom(icon) but i also want to show 3bhk or 2bhk or 2rk.
+
+so here is the suggestion of my property card.
+
+┌────────────────────────────┐
+│ [For Rent]            ♡    │  ← image
+│                            │
+├────────────────────────────┤
+│ 3 BHK APARTMENT            │  ← small muted caps
+│ Mannath                    │  ← name, bold
+│ 📍 Main Street             │
+│                            │
+│ 🛁 3 baths    ⬚ 1800 sq ft │
+│                            │
+│ ₹45,000 /month             │
+└────────────────────────────┘
+
+Rent/Sale badge (on the image):
+
+Use "For Rent" or "For Sale" so it reads as a status.
+Use two colors, e.g. green for Sale and blue or orange for Rent, so users can tell them apart while scrolling.
+
+Property type + BHK (above the name):
+
+Combine them into one small line like 3 BHK · Apartment or 2 RK · Villa, in muted, uppercase, small text.
+Your idea of placing the type above the name works well. Adding BHK there keeps the key facts together, and it's the format users already know from other property apps.
+
+Specs row:
+
+Since BHK now covers bedrooms, drop the bed icon to avoid repeating it. Keep baths and sq ft.
+For villas or large homes where the bedroom count matters, you can keep the bed icon too.
+
+Price:
+
+Add a suffix for rentals, like /month, and show sale prices as plain amounts (e.g. ₹45 L).
+Check the currency symbol: if your users are in India, ₹ fits better than $.
+
+
+3. Add New properties* 
+Documentation for property verification : 
+OC cleared or not, its number (for Dubai)
+
+4. Carpet Area in bracket add used area for better understanding of customers
+
+5. Add New properties*  
+
+Apartment:  Right
+
+Villa: add more option in villa Specification, like it has pool table , turf , etc. 
+
+Plot: 
+Done
+(
+Add New properties
+1. why area (sq ft) appear twice , once in 'price and size' and in Plot Specifications as 'Plot Area (sq ft)'
+and if i enter area in both places one appear, the 'price and size' one appears on Property detail page, whereas Plot Specifications one appears on Property car. 
+why so? 
+
+Property detail page
+2. why it doesn't has built or purchase year? but '2021' appears by default in property detail page. Should we add that option? 
+
+
+Also why bedroom and bathroom appears by default while plot has no option for that and we also dont need that on Add new property page
+
+3. why property detail page doesn't have '/month' after price like property card has?
+
+4. why inside property detail page 'For Rent' is in green bg , we want it to be as same as property card i.e blue
+
+5. the backward button doesn't work when pressed when its scrolled 
+
+6. why using an under score in 'Features & Amenities? fix that
+
+7. the ture/false in boundary_wall: , corner_plot doesn't seem good ui it look like reading a code in json not like reading a feature, fix it and suggest better ui words
+
+8. in Contact Agent: instead of dummy agent add the real agent that posted/listed the property
+and when click navigate to his profile. 
+)
+To Do: 
+
+9. it says added Year built but its nowhere in Add new property page.
+10. should we add the pin code also after the address in Property Detail page? 
+
+
+
+
+commercial: 
+Add New Property
+
+1. before no of 'washrooms' we should add more thing , like the obvious rooms, you suggest what to add more? 
+
+2. Area appear in 2 places first in Pricing & Size as Area (sq ft) and in Area, Building & Parking Details as Built-up Area (sq ft)
+
+should we keep both? 
+what if entered different values in both places? 
+should we make this behaviour : automatically the same values appears in Built-up Area (sq ft) in (Area, Building & Parking Details) as we enter the for Area (sq ft) (in Pricing & Size)
+
+when i entered different values in both places:
+in Pricing & Size  , i put Area (sq ft) as 2100. And in Area, Building & Parking Details , carpet area as 1800 and Built-up Area (sq ft)  as 2000 
+
+but after publishing i got on card 1800 and also in property detail page which is carpet area
+
+then below that Carpet: 1,800 sq ft , Built-up: 2,000 sq ft which is correct but instead of taking carpet area in card and mainly in property detail it should take  Area (sq ft) as here 2100
+
+
+3. Done: logic is correct.
+in Add New Property
+
+Floor Number (0 = Ground)  
+one suggestion:
+here we have to type in both 'Floor Number (0 = Ground)' and in 'Total Floors' so shouldn't we do it this way that: automatically when we entered in 'Floor Number (0 = Ground)' the  'Total Floors' gets filled
+
+ currently when i keep Total Floors = 0 then getting invalid error as 'Total floor must be greater than 0'
+
+and in Property detail Page, when i keep 'Ground floor' = 0 and 'Total Floors' as 1 then, im getting 'Ground Floor of 1'
+
+is this current logic correct? 
+or should we consider my suggestion? 
+can you explain this logic? and what it meant? 
+what if its a warehouse and has only ground floor than 'Total Floors' should we what? 0 or 1?
+
+
+
+
+4. what if entered 0 on Parking Spaces and selected Parking in 'Amenities (Optional)'? 
+when i did that it is showing Parking in Property Detail page in 'Features & Amenities' section
+
+
+
+5. Furnishing Status :
+just a doubt should we keep this? 
+
+6. after Commercial Subtype till Property image everything is not mandatory so should we keep it like that? 
+
+also  'Area (sq ft)' in Pricing & Size is not mandatory so should be keep it like that? 
+
+also pincode is not mandatory but has an asterisk on it so should we keep it? 
+
+Property detail Page : 
+
+
+
+
+
+
+------------------------------
+____________
+
+Error server : 
+
+agent: 
+builders list
+and vice versa
+
+
+__________
+
+
+______
+
+
+Small thing:
+1. after agent publishes property , the pop up msg , instead on "selected builder" mention the name. so it should appear as "Builder $nameofbuilder$"
+
+
+ 
+
+
+
+
