@@ -45,6 +45,7 @@ import {
     handleStudioChange,
     validateAndBuildPropertyPayload,
 } from '../utils/propertyFormUtils';
+import { usePropertyFormValidationHighlight } from '../utils/usePropertyFormValidationHighlight';
 
 
 const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
@@ -55,6 +56,15 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
     const [viewOptions, setViewOptions] = useState(FALLBACK_VIEW_OPTIONS);
 
     const [uploadedImages, setUploadedImages] = useState([]);
+
+    const {
+        scrollViewRef,
+        handleScroll,
+        highlightedField,
+        registerFieldContainer,
+        registerFieldInput,
+        showValidationAlert,
+    } = usePropertyFormValidationHighlight({ propertyData });
 
     // Animation values
     const headerAnim = useRef(new Animated.Value(0)).current;
@@ -305,14 +315,18 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
 
     const handlePublish = async () => {
         try {
-            const { payload, error, errorTitle } = validateAndBuildPropertyPayload({
+            const { payload, error, errorTitle, firstInvalidField } = validateAndBuildPropertyPayload({
                 propertyData,
                 uploadedImages,
                 propertyTypeMap,
             });
 
             if (error) {
-                Alert.alert(errorTitle || 'Validation Error', error);
+                showValidationAlert({
+                    title: errorTitle || 'Validation Error',
+                    message: error,
+                    fieldKey: firstInvalidField,
+                });
                 return;
             }
 
@@ -480,6 +494,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
 
             {/* Main Content */}
             <ScrollView
+                ref={scrollViewRef}
+                onScroll={handleScroll}
+                scrollEventThrottle={16}
                 style={styles.scrollView}
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}
@@ -534,14 +551,20 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                             <Text style={styles.sectionTitle}>Basic Property Details</Text>
                         </View>
 
-                        <View style={styles.inputGroup}>
+                        <View
+                            style={styles.inputGroup}
+                            ref={registerFieldContainer('title')}
+                            collapsable={false}
+                        >
                             <Text style={styles.label}>Property Title *</Text>
                             <Animated.View
                                 style={[
                                     styles.inputWrapper,
+                                    highlightedField === 'title' && styles.inputError,
                                 ]}
                             >
                                 <TextInput
+                                    ref={registerFieldInput('title')}
                                     style={styles.input}
                                     placeholder="e.g., Modern Luxury Villa"
                                     placeholderTextColor="#9CA3AF"
@@ -551,9 +574,18 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                             </Animated.View>
                         </View>
 
-                        <View style={styles.inputGroup}>
+                        <View
+                            style={styles.inputGroup}
+                            ref={registerFieldContainer('propertyType')}
+                            collapsable={false}
+                        >
                             <Text style={styles.label}>Property Type *</Text>
-                            <View style={styles.optionsGrid}>
+                            <View
+                                style={[
+                                    styles.optionsGrid,
+                                    highlightedField === 'propertyType' && styles.groupError,
+                                ]}
+                            >
                                 {propertyTypes.map((type) => {
                                     const Icon = type.icon;
                                     const isSelected = propertyData.propertyType === type.id;
@@ -655,6 +687,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                         <UaeLocationPricingSection
                             propertyData={propertyData}
                             onFieldChange={handleInputChange}
+                            highlightedField={highlightedField}
+                            registerFieldContainer={registerFieldContainer}
+                            registerFieldInput={registerFieldInput}
                         />
                     </Animated.View>
 
@@ -665,6 +700,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                         onToggleAmenity={toggleAmenity}
                         onToggleView={toggleView}
                         viewOptions={viewOptions}
+                        highlightedField={highlightedField}
+                        registerFieldContainer={registerFieldContainer}
+                        registerFieldInput={registerFieldInput}
                     />
 
                     {/* Property Images */}
@@ -1316,6 +1354,18 @@ const styles = StyleSheet.create({
     },
     suggestionScroll: {
         maxHeight: 220,
+    },
+    inputError: {
+        borderColor: '#EF4444',
+        borderWidth: 2,
+        backgroundColor: '#FEF2F2',
+    },
+    groupError: {
+        borderColor: '#EF4444',
+        borderWidth: 2,
+        borderRadius: 12,
+        padding: 6,
+        backgroundColor: '#FEF2F2',
     },
 });
 

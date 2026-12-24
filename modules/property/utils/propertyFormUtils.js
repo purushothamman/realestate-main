@@ -763,6 +763,60 @@ function buildFeaturesList(propertyData, { isApartment, isVilla, isPlot, isComme
   return Array.from(featuresMap.values());
 }
 
+export const FORM_FIELD_VISUAL_ORDER = [
+  'builder',
+  'title',
+  'propertyType',
+  'status',
+  'emirate',
+  'community',
+  'buildingName',
+  'city',
+  'state',
+  'address',
+  'pincode',
+  'makaniNumber',
+  'price',
+  'area',
+  'rentalPeriod',
+  'numberOfCheques',
+  'securityDepositAed',
+  'agencyFeeAed',
+  'serviceChargeAedPerSqftYear',
+  'commercialSubtype',
+  'bedrooms',
+  'bathrooms',
+  'balconies',
+  'plotArea',
+  'gfaSqft',
+  'plotLength',
+  'plotWidth',
+  'roadWidth',
+  'floorNumber',
+  'totalFloors',
+  'cabins',
+  'meetingRooms',
+  'frontageFt',
+  'ceilingHeightFt',
+  'loadingBays',
+  'powerLoadKw',
+  'builtUpArea',
+  'yearBuilt',
+  'parkingSpaces',
+  'trakheesiQrUrl',
+];
+
+function sortFieldsByVisualOrder(fieldKeys = []) {
+  const unique = Array.from(new Set(fieldKeys.filter(Boolean)));
+  return unique.sort((a, b) => {
+    const idxA = FORM_FIELD_VISUAL_ORDER.indexOf(a);
+    const idxB = FORM_FIELD_VISUAL_ORDER.indexOf(b);
+    const rankA = idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA;
+    const rankB = idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB;
+    return rankA - rankB;
+  });
+}
+
 function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit = false } = {}) {
   const type = String(propertyData.propertyType || '').trim().toLowerCase();
   const isApartment = type === 'apartment';
@@ -774,52 +828,68 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
   const isSale = listingStatus === 'sale';
 
   const missing = [];
-  if (!String(propertyData.title || '').trim()) missing.push('Property Title');
-  if (!type) missing.push('Property Type');
+  const missingFields = [];
+  const addMissing = (fieldKey, label) => {
+    missing.push(label);
+    missingFields.push(fieldKey);
+  };
+
+  if (!String(propertyData.title || '').trim()) addMissing('title', 'Property Title');
+  if (!type) addMissing('propertyType', 'Property Type');
   if (String(propertyData.price ?? '').trim() === '') {
-    missing.push(isLegacyInr ? 'Price (₹)' : 'Price (AED)');
+    addMissing('price', isLegacyInr ? 'Price (₹)' : 'Price (AED)');
   }
 
   if (isLegacyInr) {
-    if (!String(propertyData.city || '').trim()) missing.push('City');
-    if (!String(propertyData.address || '').trim()) missing.push('Address');
+    if (!String(propertyData.city || '').trim()) addMissing('city', 'City');
+    if (!String(propertyData.address || '').trim()) addMissing('address', 'Address');
   } else {
-    if (!String(propertyData.emirate || '').trim()) missing.push('Emirate');
-    if (!String(propertyData.community || '').trim()) missing.push('Community');
-    if (!String(propertyData.address || '').trim()) missing.push('Address');
+    if (!String(propertyData.emirate || '').trim()) addMissing('emirate', 'Emirate');
+    if (!String(propertyData.community || '').trim()) addMissing('community', 'Community');
+    if (!String(propertyData.address || '').trim()) addMissing('address', 'Address');
   }
 
   if (!isLegacyInr && isRent && !String(propertyData.rentalPeriod || '').trim()) {
-    missing.push('Rental Period (Monthly / Yearly)');
+    addMissing('rentalPeriod', 'Rental Period (Monthly / Yearly)');
   }
 
   if (!isLegacyInr) {
     if (isApartment) {
       if (!propertyData.isStudio && String(propertyData.bedrooms ?? '').trim() === '') {
-        missing.push('Bedrooms (BR) or Studio');
+        addMissing('bedrooms', 'Bedrooms (BR) or Studio');
       }
-      if (String(propertyData.bathrooms ?? '').trim() === '') missing.push('Bathrooms');
+      if (String(propertyData.bathrooms ?? '').trim() === '') addMissing('bathrooms', 'Bathrooms');
     } else if (isVilla) {
-      if (String(propertyData.bedrooms ?? '').trim() === '') missing.push('Bedrooms (BR)');
-      if (String(propertyData.bathrooms ?? '').trim() === '') missing.push('Bathrooms');
+      if (String(propertyData.bedrooms ?? '').trim() === '') addMissing('bedrooms', 'Bedrooms (BR)');
+      if (String(propertyData.bathrooms ?? '').trim() === '') addMissing('bathrooms', 'Bathrooms');
     } else if (isPlot) {
-      if (String(propertyData.plotArea ?? '').trim() === '') missing.push('Plot Area (sq ft)');
+      if (String(propertyData.plotArea ?? '').trim() === '') addMissing('plotArea', 'Plot Area (sq ft)');
     } else if (isCommercial) {
-      if (!String(propertyData.commercialSubtype || '').trim()) missing.push('Commercial Subtype');
+      if (!String(propertyData.commercialSubtype || '').trim()) addMissing('commercialSubtype', 'Commercial Subtype');
     }
   } else if (isPlot && String(propertyData.plotArea ?? '').trim() === '') {
-    missing.push('Plot Area (sq ft)');
+    addMissing('plotArea', 'Plot Area (sq ft)');
   }
 
   if (missing.length > 0) {
+    const orderedMissingFields = sortFieldsByVisualOrder(missingFields);
     return {
       errorTitle: 'Missing Fields',
       error: `Please fill in the following required fields:\n• ${missing.join('\n• ')}`,
+      firstInvalidField: orderedMissingFields[0] || null,
+      invalidFields: orderedMissingFields,
     };
   }
 
   const priceCheck = parseNonNegFloat(propertyData.price, 'Price', { allowZero: false });
-  if (priceCheck.error) return { errorTitle: 'Invalid Price', error: priceCheck.error };
+  if (priceCheck.error) {
+    return {
+      errorTitle: 'Invalid Price',
+      error: priceCheck.error,
+      firstInvalidField: 'price',
+      invalidFields: ['price'],
+    };
+  }
 
   // Makani optional validation (5-20 chars, digits/spaces/hyphens)
   const makaniStr = String(propertyData.makaniNumber || '').trim();
@@ -827,6 +897,8 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
     return {
       errorTitle: 'Invalid Makani Number',
       error: 'Makani number must contain only digits (5–20 characters, spaces/hyphens allowed).',
+      firstInvalidField: 'makaniNumber',
+      invalidFields: ['makaniNumber'],
     };
   }
 
@@ -836,6 +908,8 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
     return {
       errorTitle: 'Invalid URL',
       error: 'Trakheesi QR URL must start with http:// or https://.',
+      firstInvalidField: 'trakheesiQrUrl',
+      invalidFields: ['trakheesiQrUrl'],
     };
   }
 
@@ -844,13 +918,27 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
     !isLegacyInr && isRent
       ? parseNonNegFloat(propertyData.securityDepositAed, 'Security Deposit (AED)', { allowZero: true })
       : { value: null };
-  if (depositCheck.error) return { errorTitle: 'Invalid Input', error: depositCheck.error };
+  if (depositCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: depositCheck.error,
+      firstInvalidField: 'securityDepositAed',
+      invalidFields: ['securityDepositAed'],
+    };
+  }
 
   const agencyFeeCheck =
     !isLegacyInr && isRent
       ? parseNonNegFloat(propertyData.agencyFeeAed, 'Agency Fee (AED)', { allowZero: true })
       : { value: null };
-  if (agencyFeeCheck.error) return { errorTitle: 'Invalid Input', error: agencyFeeCheck.error };
+  if (agencyFeeCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: agencyFeeCheck.error,
+      firstInvalidField: 'agencyFeeAed',
+      invalidFields: ['agencyFeeAed'],
+    };
+  }
 
   let chequesVal = null;
   if (!isLegacyInr && isRent && propertyData.numberOfCheques !== null && propertyData.numberOfCheques !== undefined && propertyData.numberOfCheques !== '') {
@@ -859,6 +947,8 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
       return {
         errorTitle: 'Invalid Input',
         error: `Number of Cheques must be one of: ${CHEQUE_COUNT_OPTIONS.join(', ')}`,
+        firstInvalidField: 'numberOfCheques',
+        invalidFields: ['numberOfCheques'],
       };
     }
     chequesVal = cNum;
@@ -868,25 +958,53 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
     !isPlot
       ? parseNonNegFloat(propertyData.serviceChargeAedPerSqftYear, 'Service Charge (AED/sqft/year)', { allowZero: true })
       : { value: null };
-  if (serviceChargeCheck.error) return { errorTitle: 'Invalid Input', error: serviceChargeCheck.error };
+  if (serviceChargeCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: serviceChargeCheck.error,
+      firstInvalidField: 'serviceChargeAedPerSqftYear',
+      invalidFields: ['serviceChargeAedPerSqftYear'],
+    };
+  }
 
   // Area checks — strictly independent! Never copy values between area_sqft, built_up_area_sqft, and plot_area_sqft.
   const buaCheck = !isPlot
     ? parseNonNegFloat(propertyData.builtUpArea, 'Built-up Area (BUA)', { allowZero: false, roundInt: true })
     : { value: null };
-  if (buaCheck.error) return { errorTitle: 'Invalid Input', error: buaCheck.error };
+  if (buaCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: buaCheck.error,
+      firstInvalidField: 'builtUpArea',
+      invalidFields: ['builtUpArea'],
+    };
+  }
 
   const plotAreaCheck =
     isPlot || isVilla
       ? parseNonNegFloat(propertyData.plotArea, 'Plot Area (sq ft)', { allowZero: false, roundInt: true })
       : { value: null };
-  if (plotAreaCheck.error) return { errorTitle: 'Invalid Input', error: plotAreaCheck.error };
+  if (plotAreaCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: plotAreaCheck.error,
+      firstInvalidField: 'plotArea',
+      invalidFields: ['plotArea'],
+    };
+  }
 
   const legacyAreaCheck =
     isLegacyInr && !isPlot
       ? parseNonNegFloat(propertyData.area, 'Area (sq ft)', { allowZero: false, roundInt: true })
       : { value: null };
-  if (legacyAreaCheck.error) return { errorTitle: 'Invalid Input', error: legacyAreaCheck.error };
+  if (legacyAreaCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: legacyAreaCheck.error,
+      firstInvalidField: 'area',
+      invalidFields: ['area'],
+    };
+  }
 
   // Studio & Bedrooms
   if (isApartment && propertyData.isStudio) {
@@ -895,6 +1013,8 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
       return {
         errorTitle: 'Incompatible Selection',
         error: 'Studio apartments cannot have a positive bedroom count.',
+        firstInvalidField: 'bedrooms',
+        invalidFields: ['bedrooms'],
       };
     }
   }
@@ -910,7 +1030,14 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
         allowZero: isLegacyInr,
         max: 50,
       });
-      if (bCheck.error) return { errorTitle: 'Invalid Input', error: bCheck.error };
+      if (bCheck.error) {
+        return {
+          errorTitle: 'Invalid Input',
+          error: bCheck.error,
+          firstInvalidField: 'bedrooms',
+          invalidFields: ['bedrooms'],
+        };
+      }
       bedroomsVal = bCheck.value;
     }
   } else if (isVilla) {
@@ -919,7 +1046,14 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
       allowZero: isLegacyInr,
       max: 50,
     });
-    if (bCheck.error) return { errorTitle: 'Invalid Input', error: bCheck.error };
+    if (bCheck.error) {
+      return {
+        errorTitle: 'Invalid Input',
+        error: bCheck.error,
+        firstInvalidField: 'bedrooms',
+        invalidFields: ['bedrooms'],
+      };
+    }
     bedroomsVal = bCheck.value;
   }
 
@@ -929,23 +1063,46 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
       : isCommercial
         ? parseNonNegInt(propertyData.bathrooms, 'Washrooms', { allowZero: true, max: 50 })
         : { value: null };
-  if (bathroomsCheck.error) return { errorTitle: 'Invalid Input', error: bathroomsCheck.error };
+  if (bathroomsCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: bathroomsCheck.error,
+      firstInvalidField: 'bathrooms',
+      invalidFields: ['bathrooms'],
+    };
+  }
 
   const balconiesCheck =
     isApartment || isVilla
       ? parseNonNegInt(propertyData.balconies, 'Balconies', { allowZero: true, max: 50 })
       : { value: null };
-  if (balconiesCheck.error) return { errorTitle: 'Invalid Input', error: balconiesCheck.error };
+  if (balconiesCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: balconiesCheck.error,
+      firstInvalidField: 'balconies',
+      invalidFields: ['balconies'],
+    };
+  }
 
   const currentYear = new Date().getFullYear();
   const yearBuiltCheck = !isPlot
     ? parseNonNegInt(propertyData.yearBuilt, 'Year Built', { allowZero: false, max: currentYear })
     : { value: null };
-  if (yearBuiltCheck.error) return { errorTitle: 'Invalid Input', error: yearBuiltCheck.error };
+  if (yearBuiltCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: yearBuiltCheck.error,
+      firstInvalidField: 'yearBuilt',
+      invalidFields: ['yearBuilt'],
+    };
+  }
   if (yearBuiltCheck.value !== null && yearBuiltCheck.value < 1800) {
     return {
       errorTitle: 'Invalid Input',
       error: `Year Built must be between 1800 and ${currentYear}`,
+      firstInvalidField: 'yearBuilt',
+      invalidFields: ['yearBuilt'],
     };
   }
 
@@ -953,13 +1110,27 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
     isApartment || isCommercial
       ? parseNonNegInt(propertyData.floorNumber, 'Floor Number', { allowZero: true, max: 300 })
       : { value: null };
-  if (floorNumberCheck.error) return { errorTitle: 'Invalid Input', error: floorNumberCheck.error };
+  if (floorNumberCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: floorNumberCheck.error,
+      firstInvalidField: 'floorNumber',
+      invalidFields: ['floorNumber'],
+    };
+  }
 
   const totalFloorsCheck =
     isApartment || isVilla || isCommercial
       ? parseNonNegInt(propertyData.totalFloors, 'Total Floors', { allowZero: false, max: 300 })
       : { value: null };
-  if (totalFloorsCheck.error) return { errorTitle: 'Invalid Input', error: totalFloorsCheck.error };
+  if (totalFloorsCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: totalFloorsCheck.error,
+      firstInvalidField: 'totalFloors',
+      invalidFields: ['totalFloors'],
+    };
+  }
 
   if (
     floorNumberCheck.value !== null &&
@@ -969,34 +1140,71 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
     return {
       errorTitle: 'Invalid Floor Details',
       error: 'Floor Number cannot exceed Total Floors.',
+      firstInvalidField: 'floorNumber',
+      invalidFields: ['floorNumber', 'totalFloors'],
     };
   }
 
   const parkingCheck = !isPlot
     ? parseNonNegInt(propertyData.parkingSpaces, 'Parking Spaces', { allowZero: true, max: 100 })
     : { value: null };
-  if (parkingCheck.error) return { errorTitle: 'Invalid Input', error: parkingCheck.error };
+  if (parkingCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: parkingCheck.error,
+      firstInvalidField: 'parkingSpaces',
+      invalidFields: ['parkingSpaces'],
+    };
+  }
 
   // Plot numeric features
   const plotLengthCheck = isPlot
     ? parseNonNegFloat(propertyData.plotLength, 'Plot Length (ft)', { allowZero: false })
     : { value: null };
-  if (plotLengthCheck.error) return { errorTitle: 'Invalid Input', error: plotLengthCheck.error };
+  if (plotLengthCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: plotLengthCheck.error,
+      firstInvalidField: 'plotLength',
+      invalidFields: ['plotLength'],
+    };
+  }
 
   const plotWidthCheck = isPlot
     ? parseNonNegFloat(propertyData.plotWidth, 'Plot Width (ft)', { allowZero: false })
     : { value: null };
-  if (plotWidthCheck.error) return { errorTitle: 'Invalid Input', error: plotWidthCheck.error };
+  if (plotWidthCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: plotWidthCheck.error,
+      firstInvalidField: 'plotWidth',
+      invalidFields: ['plotWidth'],
+    };
+  }
 
   const roadWidthCheck = isPlot
     ? parseNonNegFloat(propertyData.roadWidth, 'Road Width (ft)', { allowZero: false })
     : { value: null };
-  if (roadWidthCheck.error) return { errorTitle: 'Invalid Input', error: roadWidthCheck.error };
+  if (roadWidthCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: roadWidthCheck.error,
+      firstInvalidField: 'roadWidth',
+      invalidFields: ['roadWidth'],
+    };
+  }
 
   const gfaCheck = isPlot
     ? parseNonNegFloat(propertyData.gfaSqft, 'GFA (sq ft)', { allowZero: false, roundInt: true })
     : { value: null };
-  if (gfaCheck.error) return { errorTitle: 'Invalid Input', error: gfaCheck.error };
+  if (gfaCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: gfaCheck.error,
+      firstInvalidField: 'gfaSqft',
+      invalidFields: ['gfaSqft'],
+    };
+  }
 
   // Commercial subtype numeric features
   const subtype = isCommercial ? String(propertyData.commercialSubtype || '').trim().toLowerCase() : '';
@@ -1004,37 +1212,79 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
     isCommercial && subtype === 'office'
       ? parseNonNegInt(propertyData.cabins, 'Cabins', { allowZero: true, max: 500 })
       : { value: null };
-  if (cabinsCheck.error) return { errorTitle: 'Invalid Input', error: cabinsCheck.error };
+  if (cabinsCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: cabinsCheck.error,
+      firstInvalidField: 'cabins',
+      invalidFields: ['cabins'],
+    };
+  }
 
   const meetingRoomsCheck =
     isCommercial && subtype === 'office'
       ? parseNonNegInt(propertyData.meetingRooms, 'Meeting Rooms', { allowZero: true, max: 100 })
       : { value: null };
-  if (meetingRoomsCheck.error) return { errorTitle: 'Invalid Input', error: meetingRoomsCheck.error };
+  if (meetingRoomsCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: meetingRoomsCheck.error,
+      firstInvalidField: 'meetingRooms',
+      invalidFields: ['meetingRooms'],
+    };
+  }
 
   const frontageCheck =
     isCommercial && (subtype === 'shop' || subtype === 'showroom')
       ? parseNonNegFloat(propertyData.frontageFt, 'Frontage (ft)', { allowZero: false })
       : { value: null };
-  if (frontageCheck.error) return { errorTitle: 'Invalid Input', error: frontageCheck.error };
+  if (frontageCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: frontageCheck.error,
+      firstInvalidField: 'frontageFt',
+      invalidFields: ['frontageFt'],
+    };
+  }
 
   const ceilingHeightCheck =
     isCommercial && (subtype === 'warehouse' || subtype === 'showroom')
       ? parseNonNegFloat(propertyData.ceilingHeightFt, 'Ceiling Height (ft)', { allowZero: false })
       : { value: null };
-  if (ceilingHeightCheck.error) return { errorTitle: 'Invalid Input', error: ceilingHeightCheck.error };
+  if (ceilingHeightCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: ceilingHeightCheck.error,
+      firstInvalidField: 'ceilingHeightFt',
+      invalidFields: ['ceilingHeightFt'],
+    };
+  }
 
   const loadingBaysCheck =
     isCommercial && subtype === 'warehouse'
       ? parseNonNegInt(propertyData.loadingBays, 'Loading Bays', { allowZero: true, max: 200 })
       : { value: null };
-  if (loadingBaysCheck.error) return { errorTitle: 'Invalid Input', error: loadingBaysCheck.error };
+  if (loadingBaysCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: loadingBaysCheck.error,
+      firstInvalidField: 'loadingBays',
+      invalidFields: ['loadingBays'],
+    };
+  }
 
   const powerLoadCheck =
     isCommercial && (subtype === 'shop' || subtype === 'warehouse')
       ? parseNonNegFloat(propertyData.powerLoadKw, 'Power Load (kW)', { allowZero: false })
       : { value: null };
-  if (powerLoadCheck.error) return { errorTitle: 'Invalid Input', error: powerLoadCheck.error };
+  if (powerLoadCheck.error) {
+    return {
+      errorTitle: 'Invalid Input',
+      error: powerLoadCheck.error,
+      firstInvalidField: 'powerLoadKw',
+      invalidFields: ['powerLoadKw'],
+    };
+  }
 
   const completionVal = !isPlot && propertyData.completionStatus
     ? String(propertyData.completionStatus).trim().toLowerCase()
@@ -1155,6 +1405,21 @@ function validateCommonAndTypeSpecs(propertyData, { isLegacyInr = false, isEdit 
 }
 
 /**
+ * Uses the existing validation logic as the single source of truth to determine
+ * whether a specific field is currently invalid (used to clear highlights as soon
+ * as the field becomes valid or no longer applies).
+ */
+export function isPropertyFieldInvalid(fieldKey, propertyData, options = {}) {
+  if (!fieldKey || !propertyData) return false;
+  const checked = validateCommonAndTypeSpecs(propertyData, options);
+  if (!checked.error) return false;
+  if (Array.isArray(checked.invalidFields)) {
+    return checked.invalidFields.includes(fieldKey);
+  }
+  return checked.firstInvalidField === fieldKey;
+}
+
+/**
  * Validates form inputs and builds the exact POST /api/properties/add UAE payload.
  */
 export function validateAndBuildPropertyPayload({
@@ -1165,7 +1430,12 @@ export function validateAndBuildPropertyPayload({
 }) {
   const checked = validateCommonAndTypeSpecs(propertyData, { isLegacyInr: false, isEdit: false });
   if (checked.error) {
-    return { errorTitle: checked.errorTitle, error: checked.error };
+    return {
+      errorTitle: checked.errorTitle,
+      error: checked.error,
+      firstInvalidField: checked.firstInvalidField || null,
+      invalidFields: checked.invalidFields || [],
+    };
   }
 
   const d = checked.data;
@@ -1402,7 +1672,12 @@ export function validateAndBuildUpdatePayload({
 
   const checked = validateCommonAndTypeSpecs(propertyData, { isLegacyInr, isEdit: true });
   if (checked.error) {
-    return { errorTitle: checked.errorTitle, error: checked.error };
+    return {
+      errorTitle: checked.errorTitle,
+      error: checked.error,
+      firstInvalidField: checked.firstInvalidField || null,
+      invalidFields: checked.invalidFields || [],
+    };
   }
 
   const d = checked.data;

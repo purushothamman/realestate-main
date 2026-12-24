@@ -23,9 +23,18 @@ export default function UaeLocationPricingSection({
   onFieldChange,
   isLegacyInr = false,
   cardStyle,
+  highlightedField = null,
+  registerFieldContainer,
+  registerFieldInput,
 }) {
   const [communityFocused, setCommunityFocused] = useState(false);
   const [buildingFocused, setBuildingFocused] = useState(false);
+
+  const getContainerRef = (key) =>
+    typeof registerFieldContainer === 'function' ? registerFieldContainer(key) : undefined;
+  const getInputRef = (key) =>
+    typeof registerFieldInput === 'function' ? registerFieldInput(key) : undefined;
+  const isHighlighted = (key) => highlightedField === key;
 
   const type = String(propertyData.propertyType || '').toLowerCase();
   const isPlot = type === 'plot';
@@ -82,10 +91,11 @@ export default function UaeLocationPricingSection({
             </View>
 
             <View style={s.rowInputs}>
-              <View style={s.halfInput}>
+              <View style={s.halfInput} ref={getContainerRef('city')} collapsable={false}>
                 <Text style={s.label}>City *</Text>
-                <View style={s.inputWrapper}>
+                <View style={[s.inputWrapper, isHighlighted('city') && s.inputError]}>
                   <TextInput
+                    ref={getInputRef('city')}
                     style={s.input}
                     placeholder="e.g., Mumbai"
                     placeholderTextColor="#9CA3AF"
@@ -108,10 +118,11 @@ export default function UaeLocationPricingSection({
               </View>
             </View>
 
-            <View style={s.inputGroup}>
+            <View style={s.inputGroup} ref={getContainerRef('address')} collapsable={false}>
               <Text style={s.label}>Address *</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('address') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('address')}
                   style={s.input}
                   placeholder="e.g., 123 Main Street"
                   placeholderTextColor="#9CA3AF"
@@ -139,9 +150,9 @@ export default function UaeLocationPricingSection({
         ) : (
           <>
             {/* Emirate Selector */}
-            <View style={s.inputGroup}>
+            <View style={s.inputGroup} ref={getContainerRef('emirate')} collapsable={false}>
               <Text style={s.label}>Emirate *</Text>
-              <View style={s.chipWrap}>
+              <View style={[s.chipWrap, isHighlighted('emirate') && s.groupError]}>
                 {UAE_EMIRATES.map((em) => {
                   const active = propertyData.emirate === em.value;
                   return (
@@ -162,10 +173,11 @@ export default function UaeLocationPricingSection({
             </View>
 
             {/* Community with quick suggestions + manual input */}
-            <View style={s.inputGroup}>
+            <View style={s.inputGroup} ref={getContainerRef('community')} collapsable={false}>
               <Text style={s.label}>Community *</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('community') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('community')}
                   style={s.input}
                   placeholder={
                     propertyData.emirate === 'abu_dhabi'
@@ -236,10 +248,11 @@ export default function UaeLocationPricingSection({
             </View>
 
             {/* Address */}
-            <View style={s.inputGroup}>
+            <View style={s.inputGroup} ref={getContainerRef('address')} collapsable={false}>
               <Text style={s.label}>Address / Street *</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('address') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('address')}
                   style={s.input}
                   placeholder="e.g., Marina Promenade, Plot 12"
                   placeholderTextColor="#9CA3AF"
@@ -250,10 +263,11 @@ export default function UaeLocationPricingSection({
             </View>
 
             {/* Makani Number (Optional) */}
-            <View style={s.inputGroup}>
+            <View style={s.inputGroup} ref={getContainerRef('makaniNumber')} collapsable={false}>
               <Text style={s.label}>Makani Number (Optional)</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('makaniNumber') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('makaniNumber')}
                   style={s.input}
                   placeholder="e.g., 30045 94851"
                   placeholderTextColor="#9CA3AF"
@@ -283,7 +297,7 @@ export default function UaeLocationPricingSection({
         </View>
 
         {/* Price input */}
-        <View style={s.inputGroup}>
+        <View style={s.inputGroup} ref={getContainerRef('price')} collapsable={false}>
           <Text style={s.label}>
             {isRent
               ? propertyData.rentalPeriod === 'monthly'
@@ -293,11 +307,12 @@ export default function UaeLocationPricingSection({
                   : 'Rent Price *'
               : 'Sale Price *'}
           </Text>
-          <View style={s.priceInputWrapper}>
+          <View style={[s.priceInputWrapper, isHighlighted('price') && s.inputError]}>
             <View style={s.currencyBadge}>
               <Text style={s.currencyBadgeText}>{isLegacyInr ? '₹ INR' : 'AED'}</Text>
             </View>
             <TextInput
+              ref={getInputRef('price')}
               style={s.priceInputField}
               placeholder={isRent ? 'e.g., 95000' : 'e.g., 1850000'}
               placeholderTextColor="#9CA3AF"
@@ -310,10 +325,11 @@ export default function UaeLocationPricingSection({
 
         {/* Legacy Area (only shown for existing INR non-plot records) */}
         {isLegacyInr && !isPlot && (
-          <View style={s.inputGroup}>
+          <View style={s.inputGroup} ref={getContainerRef('area')} collapsable={false}>
             <Text style={s.label}>Legacy Area (sq ft)</Text>
-            <View style={s.inputWrapper}>
+            <View style={[s.inputWrapper, isHighlighted('area') && s.inputError]}>
               <TextInput
+                ref={getInputRef('area')}
                 style={s.input}
                 placeholder="e.g., 1800"
                 placeholderTextColor="#9CA3AF"
@@ -328,9 +344,9 @@ export default function UaeLocationPricingSection({
         {/* Rent-specific fields */}
         {isRent && !isLegacyInr && (
           <View style={s.rentBlock}>
-            <View style={s.inputGroup}>
+            <View style={s.inputGroup} ref={getContainerRef('rentalPeriod')} collapsable={false}>
               <Text style={s.label}>Rental Period *</Text>
-              <View style={s.chipWrap}>
+              <View style={[s.chipWrap, isHighlighted('rentalPeriod') && s.groupError]}>
                 {RENTAL_PERIOD_OPTIONS.map((opt) => {
                   const active = propertyData.rentalPeriod === opt.value;
                   return (
@@ -348,9 +364,9 @@ export default function UaeLocationPricingSection({
               </View>
             </View>
 
-            <View style={s.inputGroup}>
+            <View style={s.inputGroup} ref={getContainerRef('numberOfCheques')} collapsable={false}>
               <Text style={s.label}>Number of Cheques (Optional)</Text>
-              <View style={s.chipWrap}>
+              <View style={[s.chipWrap, isHighlighted('numberOfCheques') && s.groupError]}>
                 {CHEQUE_COUNT_OPTIONS.map((cnt) => {
                   const active = Number(propertyData.numberOfCheques) === cnt;
                   return (
@@ -371,10 +387,11 @@ export default function UaeLocationPricingSection({
             </View>
 
             <View style={s.rowInputs}>
-              <View style={s.halfInput}>
+              <View style={s.halfInput} ref={getContainerRef('securityDepositAed')} collapsable={false}>
                 <Text style={s.label}>Security Deposit (AED)</Text>
-                <View style={s.inputWrapper}>
+                <View style={[s.inputWrapper, isHighlighted('securityDepositAed') && s.inputError]}>
                   <TextInput
+                    ref={getInputRef('securityDepositAed')}
                     style={s.input}
                     placeholder="e.g., 5000"
                     placeholderTextColor="#9CA3AF"
@@ -386,10 +403,11 @@ export default function UaeLocationPricingSection({
                   />
                 </View>
               </View>
-              <View style={s.halfInput}>
+              <View style={s.halfInput} ref={getContainerRef('agencyFeeAed')} collapsable={false}>
                 <Text style={s.label}>Agency Fee (AED)</Text>
-                <View style={s.inputWrapper}>
+                <View style={[s.inputWrapper, isHighlighted('agencyFeeAed') && s.inputError]}>
                   <TextInput
+                    ref={getInputRef('agencyFeeAed')}
                     style={s.input}
                     placeholder="e.g., 4500"
                     placeholderTextColor="#9CA3AF"
@@ -407,10 +425,11 @@ export default function UaeLocationPricingSection({
 
         {/* Optional Annual Service Charge (for non-Plot UAE properties) */}
         {!isPlot && !isLegacyInr && (
-          <View style={s.inputGroup}>
+          <View style={s.inputGroup} ref={getContainerRef('serviceChargeAedPerSqftYear')} collapsable={false}>
             <Text style={s.label}>Service Charge (AED / sq ft / year) (Optional)</Text>
-            <View style={s.inputWrapper}>
+            <View style={[s.inputWrapper, isHighlighted('serviceChargeAedPerSqftYear') && s.inputError]}>
               <TextInput
+                ref={getInputRef('serviceChargeAedPerSqftYear')}
                 style={s.input}
                 placeholder="e.g., 14.50"
                 placeholderTextColor="#9CA3AF"
@@ -590,5 +609,17 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
     marginBottom: 14,
+  },
+  inputError: {
+    borderColor: '#EF4444',
+    borderWidth: 2,
+    backgroundColor: '#FEF2F2',
+  },
+  groupError: {
+    borderColor: '#EF4444',
+    borderWidth: 2,
+    borderRadius: 12,
+    padding: 6,
+    backgroundColor: '#FEF2F2',
   },
 });

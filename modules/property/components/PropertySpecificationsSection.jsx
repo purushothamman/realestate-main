@@ -32,13 +32,20 @@ const ChipSelector = ({
   value,
   onSelect,
   allowToggleClear = true,
+  fieldKey,
+  isHighlighted = false,
+  registerFieldContainer,
 }) => (
-  <View style={s.inputGroup}>
+  <View
+    style={s.inputGroup}
+    ref={fieldKey && typeof registerFieldContainer === 'function' ? registerFieldContainer(fieldKey) : undefined}
+    collapsable={false}
+  >
     <Text style={s.label}>
       {label}
       {required ? ' *' : ''}
     </Text>
-    <View style={s.chipWrap}>
+    <View style={[s.chipWrap, isHighlighted && s.groupError]}>
       {options.map((opt) => {
         const optVal = typeof opt === 'string' ? opt : opt.value;
         const optLbl = typeof opt === 'string' ? opt : opt.label;
@@ -90,13 +97,21 @@ const QuickCountSelector = ({
   value,
   onChange,
   placeholder,
+  fieldKey,
+  isHighlighted = false,
+  registerFieldContainer,
+  registerFieldInput,
 }) => (
-  <View style={s.inputGroup}>
+  <View
+    style={s.inputGroup}
+    ref={fieldKey && typeof registerFieldContainer === 'function' ? registerFieldContainer(fieldKey) : undefined}
+    collapsable={false}
+  >
     <Text style={s.label}>
       {label}
       {required ? ' *' : ''}
     </Text>
-    <View style={s.countRow}>
+    <View style={[s.countRow, isHighlighted && s.groupError]}>
       <View style={s.countPresets}>
         {presets.map((num) => {
           const strVal = String(num);
@@ -113,8 +128,9 @@ const QuickCountSelector = ({
           );
         })}
       </View>
-      <View style={s.countInputWrap}>
+      <View style={[s.countInputWrap, isHighlighted && s.inputError]}>
         <TextInput
+          ref={fieldKey && typeof registerFieldInput === 'function' ? registerFieldInput(fieldKey) : undefined}
           style={s.countInput}
           placeholder={placeholder || 'Other'}
           placeholderTextColor="#9CA3AF"
@@ -135,7 +151,15 @@ export default function PropertySpecificationsSection({
   viewOptions = [],
   isLegacyInr = false,
   cardStyle,
+  highlightedField = null,
+  registerFieldContainer,
+  registerFieldInput,
 }) {
+  const getContainerRef = (key) =>
+    typeof registerFieldContainer === 'function' ? registerFieldContainer(key) : undefined;
+  const getInputRef = (key) =>
+    typeof registerFieldInput === 'function' ? registerFieldInput(key) : undefined;
+  const isHighlighted = (key) => highlightedField === key;
   const type = String(propertyData.propertyType || '').toLowerCase();
   const subtype = String(propertyData.commercialSubtype || '').toLowerCase();
   const isApartment = type === 'apartment';
@@ -208,6 +232,10 @@ export default function PropertySpecificationsSection({
               value={propertyData.bedrooms}
               onChange={(v) => onFieldChange('bedrooms', v)}
               placeholder="BR"
+              fieldKey="bedrooms"
+              isHighlighted={isHighlighted('bedrooms')}
+              registerFieldContainer={registerFieldContainer}
+              registerFieldInput={registerFieldInput}
             />
           )}
 
@@ -218,6 +246,10 @@ export default function PropertySpecificationsSection({
             value={propertyData.bathrooms}
             onChange={(v) => onFieldChange('bathrooms', v)}
             placeholder="Count"
+            fieldKey="bathrooms"
+            isHighlighted={isHighlighted('bathrooms')}
+            registerFieldContainer={registerFieldContainer}
+            registerFieldInput={registerFieldInput}
           />
           <QuickCountSelector
             label="Balconies"
@@ -225,6 +257,10 @@ export default function PropertySpecificationsSection({
             value={propertyData.balconies}
             onChange={(v) => onFieldChange('balconies', v)}
             placeholder="Count"
+            fieldKey="balconies"
+            isHighlighted={isHighlighted('balconies')}
+            registerFieldContainer={registerFieldContainer}
+            registerFieldInput={registerFieldInput}
           />
           <YesNoToggle
             label="Maid's Room"
@@ -238,10 +274,11 @@ export default function PropertySpecificationsSection({
             onSelect={(v) => onFieldChange('furnishingStatus', v)}
           />
           <View style={s.rowInputs}>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('floorNumber')} collapsable={false}>
               <Text style={s.label}>Floor Number (0 = Ground)</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('floorNumber') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('floorNumber')}
                   style={s.input}
                   placeholder="e.g., 0 or 12"
                   placeholderTextColor="#9CA3AF"
@@ -251,10 +288,11 @@ export default function PropertySpecificationsSection({
                 />
               </View>
             </View>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('totalFloors')} collapsable={false}>
               <Text style={s.label}>Total Floors</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('totalFloors') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('totalFloors')}
                   style={s.input}
                   placeholder="e.g., 35"
                   placeholderTextColor="#9CA3AF"
@@ -278,6 +316,10 @@ export default function PropertySpecificationsSection({
             value={propertyData.bedrooms}
             onChange={(v) => onFieldChange('bedrooms', v)}
             placeholder="BR"
+            fieldKey="bedrooms"
+            isHighlighted={isHighlighted('bedrooms')}
+            registerFieldContainer={registerFieldContainer}
+            registerFieldInput={registerFieldInput}
           />
           <QuickCountSelector
             label="Bathrooms"
@@ -286,6 +328,10 @@ export default function PropertySpecificationsSection({
             value={propertyData.bathrooms}
             onChange={(v) => onFieldChange('bathrooms', v)}
             placeholder="Count"
+            fieldKey="bathrooms"
+            isHighlighted={isHighlighted('bathrooms')}
+            registerFieldContainer={registerFieldContainer}
+            registerFieldInput={registerFieldInput}
           />
           <QuickCountSelector
             label="Balconies"
@@ -293,6 +339,10 @@ export default function PropertySpecificationsSection({
             value={propertyData.balconies}
             onChange={(v) => onFieldChange('balconies', v)}
             placeholder="Count"
+            fieldKey="balconies"
+            isHighlighted={isHighlighted('balconies')}
+            registerFieldContainer={registerFieldContainer}
+            registerFieldInput={registerFieldInput}
           />
           <YesNoToggle
             label="Maid's Room"
@@ -300,10 +350,11 @@ export default function PropertySpecificationsSection({
             onChange={(v) => onFieldChange('maidsRoom', v)}
           />
           <View style={s.rowInputs}>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('plotArea')} collapsable={false}>
               <Text style={s.label}>Plot Area (sq ft)</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('plotArea') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('plotArea')}
                   style={s.input}
                   placeholder="e.g., 6500"
                   placeholderTextColor="#9CA3AF"
@@ -313,10 +364,11 @@ export default function PropertySpecificationsSection({
                 />
               </View>
             </View>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('totalFloors')} collapsable={false}>
               <Text style={s.label}>Total Floors</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('totalFloors') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('totalFloors')}
                   style={s.input}
                   placeholder="e.g., 2"
                   placeholderTextColor="#9CA3AF"
@@ -340,10 +392,11 @@ export default function PropertySpecificationsSection({
       {isPlot && (
         <View style={s.subBlock}>
           <View style={s.rowInputs}>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('plotArea')} collapsable={false}>
               <Text style={s.label}>Plot Area (sq ft) *</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('plotArea') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('plotArea')}
                   style={s.input}
                   placeholder="e.g., 10000"
                   placeholderTextColor="#9CA3AF"
@@ -353,10 +406,11 @@ export default function PropertySpecificationsSection({
                 />
               </View>
             </View>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('gfaSqft')} collapsable={false}>
               <Text style={s.label}>GFA (sq ft)</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('gfaSqft') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('gfaSqft')}
                   style={s.input}
                   placeholder="e.g., 22000"
                   placeholderTextColor="#9CA3AF"
@@ -369,10 +423,11 @@ export default function PropertySpecificationsSection({
           </View>
 
           <View style={s.rowInputs}>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('plotLength')} collapsable={false}>
               <Text style={s.label}>Plot Length (ft)</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('plotLength') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('plotLength')}
                   style={s.input}
                   placeholder="e.g., 100"
                   placeholderTextColor="#9CA3AF"
@@ -382,10 +437,11 @@ export default function PropertySpecificationsSection({
                 />
               </View>
             </View>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('plotWidth')} collapsable={false}>
               <Text style={s.label}>Plot Width (ft)</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('plotWidth') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('plotWidth')}
                   style={s.input}
                   placeholder="e.g., 100"
                   placeholderTextColor="#9CA3AF"
@@ -397,10 +453,11 @@ export default function PropertySpecificationsSection({
             </View>
           </View>
 
-          <View style={s.inputGroup}>
+          <View style={s.inputGroup} ref={getContainerRef('roadWidth')} collapsable={false}>
             <Text style={s.label}>Road Width (ft)</Text>
-            <View style={s.inputWrapper}>
+            <View style={[s.inputWrapper, isHighlighted('roadWidth') && s.inputError]}>
               <TextInput
+                ref={getInputRef('roadWidth')}
                 style={s.input}
                 placeholder="e.g., 40"
                 placeholderTextColor="#9CA3AF"
@@ -447,6 +504,9 @@ export default function PropertySpecificationsSection({
             value={propertyData.commercialSubtype}
             onSelect={(v) => onFieldChange('commercialSubtype', v)}
             allowToggleClear={false}
+            fieldKey="commercialSubtype"
+            isHighlighted={isHighlighted('commercialSubtype')}
+            registerFieldContainer={registerFieldContainer}
           />
           <QuickCountSelector
             label="Washrooms"
@@ -454,6 +514,10 @@ export default function PropertySpecificationsSection({
             value={propertyData.bathrooms}
             onChange={(v) => onFieldChange('bathrooms', v)}
             placeholder="Count"
+            fieldKey="bathrooms"
+            isHighlighted={isHighlighted('bathrooms')}
+            registerFieldContainer={registerFieldContainer}
+            registerFieldInput={registerFieldInput}
           />
           <ChipSelector
             label="Furnishing Status"
@@ -462,10 +526,11 @@ export default function PropertySpecificationsSection({
             onSelect={(v) => onFieldChange('furnishingStatus', v)}
           />
           <View style={s.rowInputs}>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('floorNumber')} collapsable={false}>
               <Text style={s.label}>Floor Number (0 = Ground)</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('floorNumber') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('floorNumber')}
                   style={s.input}
                   placeholder="e.g., 0 or 5"
                   placeholderTextColor="#9CA3AF"
@@ -475,10 +540,11 @@ export default function PropertySpecificationsSection({
                 />
               </View>
             </View>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('totalFloors')} collapsable={false}>
               <Text style={s.label}>Total Floors</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('totalFloors') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('totalFloors')}
                   style={s.input}
                   placeholder="e.g., 20"
                   placeholderTextColor="#9CA3AF"
@@ -501,10 +567,11 @@ export default function PropertySpecificationsSection({
                 onSelect={(v) => onFieldChange('fitoutStatus', v)}
               />
               <View style={s.rowInputs}>
-                <View style={s.halfInput}>
+                <View style={s.halfInput} ref={getContainerRef('cabins')} collapsable={false}>
                   <Text style={s.label}>Cabins</Text>
-                  <View style={s.inputWrapper}>
+                  <View style={[s.inputWrapper, isHighlighted('cabins') && s.inputError]}>
                     <TextInput
+                      ref={getInputRef('cabins')}
                       style={s.input}
                       placeholder="e.g., 4"
                       placeholderTextColor="#9CA3AF"
@@ -514,10 +581,11 @@ export default function PropertySpecificationsSection({
                     />
                   </View>
                 </View>
-                <View style={s.halfInput}>
+                <View style={s.halfInput} ref={getContainerRef('meetingRooms')} collapsable={false}>
                   <Text style={s.label}>Meeting Rooms</Text>
-                  <View style={s.inputWrapper}>
+                  <View style={[s.inputWrapper, isHighlighted('meetingRooms') && s.inputError]}>
                     <TextInput
+                      ref={getInputRef('meetingRooms')}
                       style={s.input}
                       placeholder="e.g., 2"
                       placeholderTextColor="#9CA3AF"
@@ -551,10 +619,11 @@ export default function PropertySpecificationsSection({
             <View style={s.subtypeCard}>
               <Text style={s.groupHeading}>Retail Shop Specifications</Text>
               <View style={s.rowInputs}>
-                <View style={s.halfInput}>
+                <View style={s.halfInput} ref={getContainerRef('frontageFt')} collapsable={false}>
                   <Text style={s.label}>Frontage (ft)</Text>
-                  <View style={s.inputWrapper}>
+                  <View style={[s.inputWrapper, isHighlighted('frontageFt') && s.inputError]}>
                     <TextInput
+                      ref={getInputRef('frontageFt')}
                       style={s.input}
                       placeholder="e.g., 30"
                       placeholderTextColor="#9CA3AF"
@@ -564,10 +633,11 @@ export default function PropertySpecificationsSection({
                     />
                   </View>
                 </View>
-                <View style={s.halfInput}>
+                <View style={s.halfInput} ref={getContainerRef('powerLoadKw')} collapsable={false}>
                   <Text style={s.label}>Power Load (kW)</Text>
-                  <View style={s.inputWrapper}>
+                  <View style={[s.inputWrapper, isHighlighted('powerLoadKw') && s.inputError]}>
                     <TextInput
+                      ref={getInputRef('powerLoadKw')}
                       style={s.input}
                       placeholder="e.g., 45"
                       placeholderTextColor="#9CA3AF"
@@ -606,10 +676,11 @@ export default function PropertySpecificationsSection({
             <View style={s.subtypeCard}>
               <Text style={s.groupHeading}>Warehouse Specifications</Text>
               <View style={s.rowInputs}>
-                <View style={s.halfInput}>
+                <View style={s.halfInput} ref={getContainerRef('ceilingHeightFt')} collapsable={false}>
                   <Text style={s.label}>Ceiling Height (ft)</Text>
-                  <View style={s.inputWrapper}>
+                  <View style={[s.inputWrapper, isHighlighted('ceilingHeightFt') && s.inputError]}>
                     <TextInput
+                      ref={getInputRef('ceilingHeightFt')}
                       style={s.input}
                       placeholder="e.g., 32"
                       placeholderTextColor="#9CA3AF"
@@ -619,10 +690,11 @@ export default function PropertySpecificationsSection({
                     />
                   </View>
                 </View>
-                <View style={s.halfInput}>
+                <View style={s.halfInput} ref={getContainerRef('loadingBays')} collapsable={false}>
                   <Text style={s.label}>Loading Bays</Text>
-                  <View style={s.inputWrapper}>
+                  <View style={[s.inputWrapper, isHighlighted('loadingBays') && s.inputError]}>
                     <TextInput
+                      ref={getInputRef('loadingBays')}
                       style={s.input}
                       placeholder="e.g., 3"
                       placeholderTextColor="#9CA3AF"
@@ -633,10 +705,11 @@ export default function PropertySpecificationsSection({
                   </View>
                 </View>
               </View>
-              <View style={s.inputGroup}>
+              <View style={s.inputGroup} ref={getContainerRef('powerLoadKw')} collapsable={false}>
                 <Text style={s.label}>Power Load (kW)</Text>
-                <View style={s.inputWrapper}>
+                <View style={[s.inputWrapper, isHighlighted('powerLoadKw') && s.inputError]}>
                   <TextInput
+                    ref={getInputRef('powerLoadKw')}
                     style={s.input}
                     placeholder="e.g., 150"
                     placeholderTextColor="#9CA3AF"
@@ -674,10 +747,11 @@ export default function PropertySpecificationsSection({
             <View style={s.subtypeCard}>
               <Text style={s.groupHeading}>Showroom Specifications</Text>
               <View style={s.rowInputs}>
-                <View style={s.halfInput}>
+                <View style={s.halfInput} ref={getContainerRef('frontageFt')} collapsable={false}>
                   <Text style={s.label}>Frontage (ft)</Text>
-                  <View style={s.inputWrapper}>
+                  <View style={[s.inputWrapper, isHighlighted('frontageFt') && s.inputError]}>
                     <TextInput
+                      ref={getInputRef('frontageFt')}
                       style={s.input}
                       placeholder="e.g., 60"
                       placeholderTextColor="#9CA3AF"
@@ -687,10 +761,11 @@ export default function PropertySpecificationsSection({
                     />
                   </View>
                 </View>
-                <View style={s.halfInput}>
+                <View style={s.halfInput} ref={getContainerRef('ceilingHeightFt')} collapsable={false}>
                   <Text style={s.label}>Ceiling Height (ft)</Text>
-                  <View style={s.inputWrapper}>
+                  <View style={[s.inputWrapper, isHighlighted('ceilingHeightFt') && s.inputError]}>
                     <TextInput
+                      ref={getInputRef('ceilingHeightFt')}
                       style={s.input}
                       placeholder="e.g., 18"
                       placeholderTextColor="#9CA3AF"
@@ -732,10 +807,11 @@ export default function PropertySpecificationsSection({
         <View style={s.subBlock}>
           <Text style={s.groupHeading}>Built-up Area, Building & Completion</Text>
           <View style={s.rowInputs}>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('builtUpArea')} collapsable={false}>
               <Text style={s.label}>Built-up Area (BUA, sq ft)</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('builtUpArea') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('builtUpArea')}
                   style={s.input}
                   placeholder="e.g., 1450"
                   placeholderTextColor="#9CA3AF"
@@ -745,10 +821,11 @@ export default function PropertySpecificationsSection({
                 />
               </View>
             </View>
-            <View style={s.halfInput}>
+            <View style={s.halfInput} ref={getContainerRef('yearBuilt')} collapsable={false}>
               <Text style={s.label}>Year Built</Text>
-              <View style={s.inputWrapper}>
+              <View style={[s.inputWrapper, isHighlighted('yearBuilt') && s.inputError]}>
                 <TextInput
+                  ref={getInputRef('yearBuilt')}
                   style={s.input}
                   placeholder="e.g., 2023"
                   placeholderTextColor="#9CA3AF"
@@ -761,10 +838,11 @@ export default function PropertySpecificationsSection({
             </View>
           </View>
 
-          <View style={s.inputGroup}>
+          <View style={s.inputGroup} ref={getContainerRef('parkingSpaces')} collapsable={false}>
             <Text style={s.label}>Parking Spaces</Text>
-            <View style={s.inputWrapper}>
+            <View style={[s.inputWrapper, isHighlighted('parkingSpaces') && s.inputError]}>
               <TextInput
+                ref={getInputRef('parkingSpaces')}
                 style={s.input}
                 placeholder="e.g., 1"
                 placeholderTextColor="#9CA3AF"
@@ -847,10 +925,11 @@ export default function PropertySpecificationsSection({
                   />
                 </View>
               </View>
-              <View style={s.halfInput}>
+              <View style={s.halfInput} ref={getContainerRef('trakheesiQrUrl')} collapsable={false}>
                 <Text style={s.label}>Trakheesi QR URL</Text>
-                <View style={s.inputWrapper}>
+                <View style={[s.inputWrapper, isHighlighted('trakheesiQrUrl') && s.inputError]}>
                   <TextInput
+                    ref={getInputRef('trakheesiQrUrl')}
                     style={s.input}
                     placeholder="https://..."
                     placeholderTextColor="#9CA3AF"
@@ -1156,5 +1235,17 @@ const s = StyleSheet.create({
   facingBlock: {
     marginTop: 8,
     marginBottom: 8,
+  },
+  inputError: {
+    borderColor: '#EF4444',
+    borderWidth: 2,
+    backgroundColor: '#FEF2F2',
+  },
+  groupError: {
+    borderColor: '#EF4444',
+    borderWidth: 2,
+    borderRadius: 12,
+    padding: 6,
+    backgroundColor: '#FEF2F2',
   },
 });

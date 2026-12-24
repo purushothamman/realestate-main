@@ -49,6 +49,7 @@ import {
     handleStudioChange,
     validateAndBuildPropertyPayload,
 } from '../utils/propertyFormUtils';
+import { usePropertyFormValidationHighlight } from '../utils/usePropertyFormValidationHighlight';
 
 
 const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
@@ -75,6 +76,21 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
     // - 'approval': current flow (blocked until builder approves)
     // - 'hiringBuilder': auto-approve if this builder has formally hired the agent
     const [uploadMode, setUploadMode] = useState('approval');
+
+    const activeBuilderForValidation =
+        uploadMode === 'hiringBuilder' ? selectedHiredBuilder : selectedBuilder;
+
+    const {
+        scrollViewRef,
+        handleScroll,
+        highlightedField,
+        registerFieldContainer,
+        registerFieldInput,
+        showValidationAlert,
+    } = usePropertyFormValidationHighlight({
+        propertyData,
+        isBuilderInvalid: !activeBuilderForValidation?.id,
+    });
 
     // Animation values
     const headerAnim = useRef(new Animated.Value(0)).current;
@@ -392,15 +408,18 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
             const activeBuilder = uploadMode === 'hiringBuilder' ? selectedHiredBuilder : selectedBuilder;
 
             if (!activeBuilder?.id) {
-                if (uploadMode === 'hiringBuilder') {
-                    Alert.alert('Builder Required', 'Please select one of your hired builders from the list.');
-                } else {
-                    Alert.alert('Builder Required', 'Please select which builder you are adding this property for.');
-                }
+                showValidationAlert({
+                    title: 'Builder Required',
+                    message:
+                        uploadMode === 'hiringBuilder'
+                            ? 'Please select one of your hired builders from the list.'
+                            : 'Please select which builder you are adding this property for.',
+                    fieldKey: 'builder',
+                });
                 return;
             }
 
-            const { payload, error, errorTitle } = validateAndBuildPropertyPayload({
+            const { payload, error, errorTitle, firstInvalidField } = validateAndBuildPropertyPayload({
                 propertyData,
                 uploadedImages,
                 propertyTypeMap,
@@ -413,7 +432,11 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
             });
 
             if (error) {
-                Alert.alert(errorTitle || 'Validation Error', error);
+                showValidationAlert({
+                    title: errorTitle || 'Validation Error',
+                    message: error,
+                    fieldKey: firstInvalidField,
+                });
                 return;
             }
 
@@ -585,6 +608,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
 
             {/* Main Content */}
             <ScrollView
+                ref={scrollViewRef}
+                onScroll={handleScroll}
+                scrollEventThrottle={16}
                 style={styles.scrollView}
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}
@@ -700,11 +726,15 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
 
                             {/* 'Send for approval' mode: generic builder selector */}
                             {uploadMode === 'approval' && (
-                                <>
+                                <View ref={registerFieldContainer('builder')} collapsable={false}>
                                     <Text style={styles.label}>Select Builder *</Text>
                                     <TouchableOpacity
                                         onPress={() => setBuilderModalVisible(true)}
-                                        style={[styles.inputWrapper, { justifyContent: 'space-between' }]}
+                                        style={[
+                                            styles.inputWrapper,
+                                            { justifyContent: 'space-between' },
+                                            highlightedField === 'builder' && styles.inputError,
+                                        ]}
                                         activeOpacity={0.8}
                                     >
                                         <Text style={{ color: selectedBuilder ? '#111827' : '#9CA3AF', fontSize: 15, fontWeight: '600' }}>
@@ -716,13 +746,18 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                                             <Building2 color="#9CA3AF" size={18} />
                                         )}
                                     </TouchableOpacity>
-                                </>
+                                </View>
                             )}
 
                             {/* 'Direct for my Builder' mode: hired builders list */}
                             {uploadMode === 'hiringBuilder' && (
-                                <View style={{ marginTop: 4 }}>
+                                <View
+                                    style={{ marginTop: 4 }}
+                                    ref={registerFieldContainer('builder')}
+                                    collapsable={false}
+                                >
                                     <Text style={styles.label}>Your Hired Builders *</Text>
+                                    <View style={highlightedField === 'builder' ? styles.groupError : undefined}>
                                     {hiredBuildersLoading ? (
                                         <View style={{ alignItems: 'center', paddingVertical: 20 }}>
                                             <ActivityIndicator size="small" color="#2D6A4F" />
@@ -782,18 +817,25 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                                             );
                                         })
                                     )}
+                                    </View>
                                 </View>
                             )}
                         </View>
 
-                        <View style={styles.inputGroup}>
+                        <View
+                            style={styles.inputGroup}
+                            ref={registerFieldContainer('title')}
+                            collapsable={false}
+                        >
                             <Text style={styles.label}>Property Title *</Text>
                             <Animated.View
                                 style={[
                                     styles.inputWrapper,
+                                    highlightedField === 'title' && styles.inputError,
                                 ]}
                             >
                                 <TextInput
+                                    ref={registerFieldInput('title')}
                                     style={styles.input}
                                     placeholder="e.g., Modern Luxury Villa"
                                     placeholderTextColor="#9CA3AF"
@@ -803,9 +845,18 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                             </Animated.View>
                         </View>
 
-                        <View style={styles.inputGroup}>
+                        <View
+                            style={styles.inputGroup}
+                            ref={registerFieldContainer('propertyType')}
+                            collapsable={false}
+                        >
                             <Text style={styles.label}>Property Type *</Text>
-                            <View style={styles.optionsGrid}>
+                            <View
+                                style={[
+                                    styles.optionsGrid,
+                                    highlightedField === 'propertyType' && styles.groupError,
+                                ]}
+                            >
                                 {propertyTypes.map((type) => {
                                     const Icon = type.icon;
                                     const isSelected = propertyData.propertyType === type.id;
@@ -907,6 +958,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                         <UaeLocationPricingSection
                             propertyData={propertyData}
                             onFieldChange={handleInputChange}
+                            highlightedField={highlightedField}
+                            registerFieldContainer={registerFieldContainer}
+                            registerFieldInput={registerFieldInput}
                         />
                     </Animated.View>
 
@@ -917,6 +971,9 @@ const AddProperty = ({ onBack, onShowEditProperty, onPropertyAdded }) => {
                         onToggleAmenity={toggleAmenity}
                         onToggleView={toggleView}
                         viewOptions={viewOptions}
+                        highlightedField={highlightedField}
+                        registerFieldContainer={registerFieldContainer}
+                        registerFieldInput={registerFieldInput}
                     />
 
                     {/* Property Images */}
@@ -1892,6 +1949,18 @@ const styles = StyleSheet.create({
     },
     suggestionScroll: {
         maxHeight: 220,
+    },
+    inputError: {
+        borderColor: '#EF4444',
+        borderWidth: 2,
+        backgroundColor: '#FEF2F2',
+    },
+    groupError: {
+        borderColor: '#EF4444',
+        borderWidth: 2,
+        borderRadius: 12,
+        padding: 6,
+        backgroundColor: '#FEF2F2',
     },
 });
 
