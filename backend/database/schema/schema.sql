@@ -71,13 +71,22 @@ CREATE TABLE `builder_agents` (
   `id` int NOT NULL AUTO_INCREMENT,
   `builder_id` int NOT NULL COMMENT 'users.id of the builder',
   `agent_id` int NOT NULL COMMENT 'users.id of the agent',
+  `status` enum('active','former') NOT NULL DEFAULT 'active',
   `hired_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `removed_at` timestamp NULL DEFAULT NULL,
+  `removed_by` int DEFAULT NULL,
+  `reactivated_at` timestamp NULL DEFAULT NULL,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_builder_agent` (`builder_id`,`agent_id`),
   KEY `idx_builder` (`builder_id`),
   KEY `idx_agent` (`agent_id`),
+  KEY `idx_ba_builder_status` (`builder_id`,`status`,`hired_at`),
+  KEY `idx_ba_agent_status` (`agent_id`,`status`),
+  KEY `idx_ba_removed_by` (`removed_by`),
   CONSTRAINT `fk_ba_agent` FOREIGN KEY (`agent_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_ba_builder` FOREIGN KEY (`builder_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+  CONSTRAINT `fk_ba_builder` FOREIGN KEY (`builder_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_ba_removed_by` FOREIGN KEY (`removed_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB AUTO_INCREMENT=13 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -379,14 +388,33 @@ CREATE TABLE `property_agent_assignments` (
   `property_id` int NOT NULL,
   `agent_id` int NOT NULL,
   `builder_id` int NOT NULL COMMENT 'owner of the property (uploaded_by)',
+  `assignment_origin` enum('builder_assigned','agent_submission_approved') NOT NULL DEFAULT 'builder_assigned',
+  `source_property_request_id` int DEFAULT NULL,
+  `status` enum('active','ended') NOT NULL DEFAULT 'active',
+  `end_reason` enum('unassigned','reassigned','agent_removed','property_closed','other') DEFAULT NULL,
   `assigned_at` timestamp NULL DEFAULT CURRENT_TIMESTAMP,
+  `assigned_by` int DEFAULT NULL,
+  `ended_at` timestamp NULL DEFAULT NULL,
+  `ended_by` int DEFAULT NULL,
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `active_property_id` int GENERATED ALWAYS AS (if((`status` = _utf8mb4'active'),`property_id`,NULL)) VIRTUAL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_property` (`property_id`),
+  UNIQUE KEY `uq_paa_active_property` (`active_property_id`),
+  UNIQUE KEY `uq_paa_source_request` (`source_property_request_id`),
   KEY `idx_builder` (`builder_id`),
   KEY `idx_agent` (`agent_id`),
+  KEY `idx_paa_property_status` (`property_id`,`status`,`assigned_at`),
+  KEY `idx_paa_builder_agent_status` (`builder_id`,`agent_id`,`status`,`assigned_at`),
+  KEY `idx_paa_agent_status` (`agent_id`,`status`),
+  KEY `idx_paa_assigned_by` (`assigned_by`),
+  KEY `idx_paa_ended_by` (`ended_by`),
   CONSTRAINT `fk_paa_agent` FOREIGN KEY (`agent_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_paa_assigned_by` FOREIGN KEY (`assigned_by`) REFERENCES `users` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_paa_builder` FOREIGN KEY (`builder_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `fk_paa_property` FOREIGN KEY (`property_id`) REFERENCES `properties` (`id`) ON DELETE CASCADE
+  CONSTRAINT `fk_paa_ended_by` FOREIGN KEY (`ended_by`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_paa_property` FOREIGN KEY (`property_id`) REFERENCES `properties` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_paa_source_request` FOREIGN KEY (`source_property_request_id`) REFERENCES `property_requests` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `chk_paa_end_state` CHECK ((((`status` = _utf8mb4'active') and (`ended_at` is null)) or ((`status` = _utf8mb4'ended') and (`ended_at` is not null))))
 ) ENGINE=InnoDB AUTO_INCREMENT=8 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -900,4 +928,53 @@ CREATE TABLE IF NOT EXISTS `user_recommendation_settings` (
   `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`user_id`),
   CONSTRAINT `fk_urs_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- ---------------------------------------------------------------------------
+-- Migration 008: Builder Agent Performance & Deal Tracking (Phase 2)
+-- ---------------------------------------------------------------------------
+
+-- Note: `builder_agents` and `property_agent_assignments` definitions above
+-- already reflect the Migration 008 lifecycle, origin, and history columns.
+
+CREATE TABLE IF NOT EXISTS `property_deals` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `property_id` INT NOT NULL,
+  `builder_id` INT NOT NULL COMMENT 'users.id of the owning builder',
+  `attributed_to_role` ENUM('builder','agent') NOT NULL COMMENT 'Explicit attribution; never inferred from properties.status',
+  `attributed_agent_id` INT NULL DEFAULT NULL COMMENT 'users.id of credited agent; NULL when attributed_to_role = builder',
+  `assignment_id` INT NULL DEFAULT NULL COMMENT 'Optional link to property_agent_assignments.id',
+  `inquiry_id` INT NULL DEFAULT NULL COMMENT 'Optional link to inquiries.id when closed via inquiry chat',
+  `deal_type` ENUM('sold','rented') NOT NULL,
+  `deal_status` ENUM('closed','voided') NOT NULL DEFAULT 'closed',
+  `deal_price` DECIMAL(14,2) NULL DEFAULT NULL,
+  `currency_code` CHAR(3) NOT NULL DEFAULT 'AED',
+  `closed_by_user_id` INT NULL DEFAULT NULL,
+  `closed_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `voided_at` TIMESTAMP NULL DEFAULT NULL,
+  `voided_by_user_id` INT NULL DEFAULT NULL,
+  `void_reason` VARCHAR(255) NULL DEFAULT NULL,
+  `notes` TEXT NULL,
+  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_pd_inquiry` (`inquiry_id`),
+  KEY `idx_pd_builder_agent_status_type` (`builder_id`, `attributed_agent_id`, `deal_status`, `deal_type`),
+  KEY `idx_pd_builder_role_status_closed` (`builder_id`, `attributed_to_role`, `deal_status`, `closed_at`),
+  KEY `idx_pd_property_status_closed` (`property_id`, `deal_status`, `closed_at`),
+  KEY `idx_pd_assignment` (`assignment_id`),
+  KEY `idx_pd_closed_by` (`closed_by_user_id`),
+  KEY `idx_pd_voided_by` (`voided_by_user_id`),
+  CONSTRAINT `fk_pd_property` FOREIGN KEY (`property_id`) REFERENCES `properties` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_pd_builder` FOREIGN KEY (`builder_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_pd_attributed_agent` FOREIGN KEY (`attributed_agent_id`) REFERENCES `users` (`id`) ON DELETE RESTRICT,
+  CONSTRAINT `fk_pd_assignment` FOREIGN KEY (`assignment_id`) REFERENCES `property_agent_assignments` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_pd_inquiry` FOREIGN KEY (`inquiry_id`) REFERENCES `inquiries` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_pd_closed_by` FOREIGN KEY (`closed_by_user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_pd_voided_by` FOREIGN KEY (`voided_by_user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `chk_pd_attribution_consistency` CHECK (
+    (`attributed_to_role` = 'builder' AND `attributed_agent_id` IS NULL)
+    OR (`attributed_to_role` = 'agent' AND `attributed_agent_id` IS NOT NULL)
+  ),
+  CONSTRAINT `chk_pd_price_non_neg` CHECK (`deal_price` IS NULL OR `deal_price` >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

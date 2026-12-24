@@ -630,7 +630,7 @@ exports.addProperty = async (req, res) => {
             // auto-approve: property is active immediately, no manual approval step.
             if (autoForHiringBuilder) {
                 const [relRows] = await connection.query(
-                    "SELECT id FROM builder_agents WHERE builder_id = ? AND agent_id = ?",
+                    "SELECT id FROM builder_agents WHERE builder_id = ? AND agent_id = ? AND status = 'active'",
                     [builder_id, uploaded_by]
                 );
 
@@ -746,6 +746,18 @@ exports.addProperty = async (req, res) => {
                 }
                 // Notify the builder about the auto-approved submission (Direct for My Builder)
                 if (initialStatus === 'approved' && builderIdForRequest) {
+                    const [activeAssignRows] = await connection.query(
+                        "SELECT id FROM property_agent_assignments WHERE property_id = ? AND status = 'active' FOR UPDATE",
+                        [property_id]
+                    );
+                    if (activeAssignRows.length === 0) {
+                        await connection.query(
+                            `INSERT INTO property_agent_assignments
+                             (property_id, agent_id, builder_id, assignment_origin, source_property_request_id, status, assigned_by)
+                             VALUES (?, ?, ?, 'agent_submission_approved', ?, 'active', ?)`,
+                            [property_id, agentIdForRequest, builderIdForRequest, request_id, builderIdForRequest]
+                        );
+                    }
                     await connection.query(
                         `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
                          VALUES (?, 'property_upload', 'Property uploaded by agent', 'Your agent has uploaded a new property on your behalf.', 'property_request', ?)`,

@@ -2,7 +2,13 @@ const pool = require('../config/db');
 const { toNumericPrice, formatNotificationAmount, EMIRATE_LABELS } = require('../utils/uaePropertyUtils');
 const { markUserInterestProfileStale } = require('../services/behaviourAnalysisService');
 const { triggerSimilarityRefreshAfterWrite } = require('../services/propertySimilarityService');
-const { invalidateUserRecommendationCache } = require('../utils/recommendationCache');
+const {
+    invalidateUserRecommendationCache,
+    invalidateInventoryRecommendationCache,
+} = require('../utils/recommendationCache');
+const {
+    insertPropertyDealWithinTransaction,
+} = require('../services/builderAgentPerformanceService');
 
 // Create Inquiry
 exports.createInquiry = async (req, res) => {
@@ -443,98 +449,204 @@ exports.rejectInquiry = async (req, res) => {
     }
 };
 
-// Close Deal
+// Close Deal (transactional with explicit deal attribution)
 exports.closeDeal = async (req, res) => {
-    try {
-        const builderId = req.user.id;
-        const inquiryId = req.params.id;
+    const actorUserId = req.user.id;
+    const actorRole = req.user.role;
+    const inquiryId = Number(req.params.id);
 
-        // Verify builder owns this inquiry and it's accepted
-        const [inquiry] = await pool.query(
-            'SELECT * FROM inquiries WHERE id = ? AND builder_id = ?',
-            [inquiryId, builderId]
+    if (!Number.isInteger(inquiryId) || inquiryId <= 0) {
+        return res.status(400).json({ success: false, message: 'Invalid inquiry ID' });
+    }
+
+    const body = req.body || {};
+    const rawRole = body.attributedToRole ?? body.attributed_to_role;
+    const normalizedRole =
+        rawRole === undefined || rawRole === null ? '' : String(rawRole).trim().toLowerCase();
+
+    // Never silently default to builder or agent attribution (protects against legacy callers)
+    if (!normalizedRole) {
+        return res.status(400).json({
+            success: false,
+            code: 'ATTRIBUTION_REQUIRED',
+            message:
+                "Explicit deal attribution is required. Specify attributedToRole ('builder' or 'agent') and attributedAgentId when attributing to an agent.",
+        });
+    }
+
+    const connection = await pool.getConnection();
+    let propTitle = 'a property';
+    let buyerId = null;
+    let propertyId = null;
+    let newStatus = null;
+    let deal = null;
+    let chatFound = 0;
+    let messageSent = false;
+
+    try {
+        await connection.beginTransaction();
+
+        // Lock inquiry row and verify actor owns this inquiry
+        const [inquiryRows] = await connection.query(
+            'SELECT * FROM inquiries WHERE id = ? AND builder_id = ? FOR UPDATE',
+            [inquiryId, actorUserId]
         );
 
-        if (!inquiry || inquiry.length === 0) {
+        if (!inquiryRows || inquiryRows.length === 0) {
+            await connection.rollback();
             return res.status(404).json({ success: false, message: 'Inquiry not found' });
         }
 
-        if (inquiry[0].status !== 'accepted') {
+        const inquiry = inquiryRows[0];
+        if (inquiry.status === 'deal_closed') {
+            await connection.rollback();
+            return res.status(409).json({
+                success: false,
+                code: 'DEAL_ALREADY_CLOSED',
+                message: 'Deal has already been closed for this inquiry',
+            });
+        }
+        if (inquiry.status !== 'accepted') {
+            await connection.rollback();
             return res.status(400).json({ success: false, message: 'Can only close accepted inquiries' });
         }
 
+        propertyId = inquiry.property_id;
+        buyerId = inquiry.user_id;
+
+        // Lock property row
+        const [propRows] = await connection.query(
+            'SELECT id, title, price, currency_code, listing_type, status, uploaded_by FROM properties WHERE id = ? FOR UPDATE',
+            [propertyId]
+        );
+        if (!propRows || propRows.length === 0) {
+            await connection.rollback();
+            return res.status(404).json({ success: false, message: 'Property not found' });
+        }
+
+        const prop = propRows[0];
+        propTitle = prop.title || 'a property';
+
+        if (actorRole === 'builder' && Number(prop.uploaded_by) !== Number(actorUserId)) {
+            await connection.rollback();
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized to close deal for this property',
+            });
+        }
+
+        newStatus = prop.listing_type === 'rent' ? 'rented' : 'sold';
+
+        // Insert property_deals record atomically inside the SAME transaction
+        // Never trust client-supplied builderId/builder_id; always use prop.uploaded_by
+        deal = await insertPropertyDealWithinTransaction(connection, {
+            owningBuilderId: prop.uploaded_by,
+            actorUserId,
+            actorRole,
+            prop,
+            payload: {
+                dealType: newStatus,
+                attributedToRole: body.attributedToRole ?? body.attributed_to_role,
+                attributedAgentId: body.attributedAgentId ?? body.attributed_agent_id,
+                assignmentId: body.assignmentId ?? body.assignment_id,
+                dealPrice: body.dealPrice ?? body.deal_price,
+                currencyCode: body.currencyCode ?? body.currency_code,
+                closedAt: body.closedAt ?? body.closed_at,
+                notes: body.notes,
+                inquiryId,
+            },
+            requirePropertyAssignment: true,
+            defaultDealPriceToProperty: true,
+        });
+
         // Update inquiry status to deal_closed
-        await pool.query(
+        await connection.query(
             'UPDATE inquiries SET status = "deal_closed", updated_at = NOW() WHERE id = ?',
             [inquiryId]
         );
 
-        // Get property listing type to determine status (sold vs rented)
-        const [propertyTypeInfo] = await pool.query(
-            'SELECT listing_type FROM properties WHERE id = ?',
-            [inquiry[0].property_id]
-        );
-        const newStatus = propertyTypeInfo[0]?.listing_type === 'rent' ? 'rented' : 'sold';
-
         // Update property status
-        await pool.query(
+        await connection.query(
             'UPDATE properties SET status = ?, updated_at = NOW() WHERE id = ?',
-            [newStatus, inquiry[0].property_id]
+            [newStatus, propertyId]
         );
+        deal.propertyStatus = newStatus;
 
-        await triggerSimilarityRefreshAfterWrite(inquiry[0].property_id);
-
-        // Find the chat_id for this inquiry
-        const [chatRows] = await pool.query(
+        // Find the chat_id for this inquiry and post automated message inside the same transaction
+        const [chatRows] = await connection.query(
             'SELECT id FROM chats WHERE inquiry_id = ?',
             [inquiryId]
         );
+        chatFound = chatRows.length;
 
-        let messageSent = false;
         if (chatRows && chatRows.length > 0) {
             const chatId = chatRows[0].id;
-            const automatedMessage = "Congratulations! The deal has been closed. We appreciate your interest and look forward to completing the process with you. Thank you!";
+            const automatedMessage =
+                'Congratulations! The deal has been closed. We appreciate your interest and look forward to completing the process with you. Thank you!';
 
-            // Insert automated message from the person who closed the deal (Builder/Agent)
-            await pool.query(
+            await connection.query(
                 'INSERT INTO messages (chat_id, sender_id, message, sent_at) VALUES (?, ?, ?, NOW())',
-                [chatId, builderId, automatedMessage]
+                [chatId, actorUserId, automatedMessage]
             );
             messageSent = true;
         }
 
-        // --- Notify the buyer about the deal closure ---
-        try {
-            const [propInfo] = await pool.query(
-                'SELECT title FROM properties WHERE id = ?',
-                [inquiry[0].property_id]
-            );
-            const propTitle = propInfo?.[0]?.title || 'a property';
-            const buyerId = inquiry[0].user_id;
-
-            await pool.query(
-                `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
-                 VALUES (?, 'deal_closed', ?, ?, 'inquiry', ?)`,
-                [
-                    buyerId,
-                    `Deal closed for ${propTitle}`,
-                    `Your deal for ${propTitle} has been successfully closed.`,
-                    inquiryId,
-                ]
-            );
-        } catch (notifErr) {
-            console.error("Deal closed notification error (non-fatal):", notifErr);
-        }
-
-        res.json({
-            success: true,
-            message: 'Deal closed successfully! Property marked as sold.',
-            messageSent,
-            debug: { chatFound: chatRows.length, inquiryId }
-        });
-
+        await connection.commit();
     } catch (error) {
+        try {
+            await connection.rollback();
+        } catch (_) {
+            // Ignore rollback error
+        }
+        if (error && error.status) {
+            return res.status(error.status).json({
+                success: false,
+                ...(error.code ? { code: error.code } : {}),
+                message: error.message,
+            });
+        }
+        if (error && error.code === 'ER_DUP_ENTRY') {
+            return res.status(409).json({
+                success: false,
+                code: 'DEAL_ALREADY_EXISTS',
+                message: 'A deal has already been recorded for this inquiry',
+            });
+        }
         console.error('Close deal error:', error);
-        res.status(500).json({ success: false, message: error.message });
+        return res.status(500).json({ success: false, message: error.message });
+    } finally {
+        connection.release();
     }
+
+    // Post-commit side effects (non-fatal)
+    try {
+        invalidateInventoryRecommendationCache();
+        await triggerSimilarityRefreshAfterWrite(propertyId);
+    } catch (cacheErr) {
+        console.error('Close deal cache/similarity refresh error (non-fatal):', cacheErr.message);
+    }
+
+    try {
+        await pool.query(
+            `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
+             VALUES (?, 'deal_closed', ?, ?, 'inquiry', ?)`,
+            [
+                buyerId,
+                `Deal closed for ${propTitle}`,
+                `Your deal for ${propTitle} has been successfully closed.`,
+                inquiryId,
+            ]
+        );
+    } catch (notifErr) {
+        console.error('Deal closed notification error (non-fatal):', notifErr.message);
+    }
+
+    return res.json({
+        success: true,
+        message: `Deal closed successfully! Property marked as ${newStatus}.`,
+        status: newStatus,
+        deal,
+        messageSent,
+        debug: { chatFound, inquiryId },
+    });
 };

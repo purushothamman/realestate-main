@@ -29,6 +29,17 @@ router.get("/assign-agent/assignments", protect, allow("builder"), builder.getAs
 router.post("/assign-agent/properties/:propertyId/assign", protect, allow("builder"), builder.assignAgentToProperty)
 router.delete("/assign-agent/properties/:propertyId/assign", protect, allow("builder"), builder.unassignAgentFromProperty)
 
+// GET /api/builder/agents/performance — list appointed & former agent performance metrics (must precede /:agentId)
+router.get("/agents/performance", protect, allow("builder"), builder.getAgentsPerformance)
+router.get("/agents/:agentId/performance", protect, allow("builder"), builder.getAgentPerformanceById)
+router.get("/agents/:agentId/listings", protect, allow("builder"), builder.getAgentListings)
+router.post("/agents/:agentId/remove", protect, allow("builder"), builder.removeAgent)
+
+// Explicit deal management (builder-scoped)
+router.post("/deals", protect, allow("builder"), builder.createDeal)
+router.get("/deals", protect, allow("builder"), builder.getDeals)
+router.patch("/deals/:dealId/void", protect, allow("builder"), builder.voidDeal)
+
 // GET /api/builder/agents — directory of all registered agents + connection/request status
 router.get("/agents", protect, allow("builder"), builder.getAgentsDirectory)
 

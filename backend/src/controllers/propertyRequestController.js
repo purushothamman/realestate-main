@@ -348,9 +348,29 @@ exports.approveRequest = async (req, res) => {
       [propertyId]
     );
 
-    // Notify the agent that their property was approved and is now live
+    // Record approved agent-submitted assignment with identifiable origin (if no active assignment exists)
     const agentId = reqRows[0].agent_id;
     if (agentId) {
+      const [existingByReq] = await connection.query(
+        "SELECT id FROM property_agent_assignments WHERE source_property_request_id = ? LIMIT 1",
+        [requestId]
+      );
+      if (existingByReq.length === 0) {
+        const [activeAssign] = await connection.query(
+          "SELECT id FROM property_agent_assignments WHERE property_id = ? AND status = 'active' FOR UPDATE",
+          [propertyId]
+        );
+        if (activeAssign.length === 0) {
+          await connection.query(
+            `INSERT INTO property_agent_assignments
+             (property_id, agent_id, builder_id, assignment_origin, source_property_request_id, status, assigned_by)
+             VALUES (?, ?, ?, 'agent_submission_approved', ?, 'active', ?)`,
+            [propertyId, agentId, builderId, requestId, builderId]
+          );
+        }
+      }
+
+      // Notify the agent that their property was approved and is now live
       await connection.query(
         `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
          VALUES (?, 'property_approved', 'Property Approved', 'Your property has been approved and is now live!', 'property', ?)`,

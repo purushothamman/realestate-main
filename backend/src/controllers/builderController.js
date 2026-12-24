@@ -1,4 +1,13 @@
 const pool = require("../config/db")
+const perfService = require("../services/builderAgentPerformanceService")
+
+function handleServiceError(res, err, label) {
+    if (err && err.status) {
+        return res.status(err.status).json({ success: false, message: err.message });
+    }
+    console.error(`${label} error:`, err);
+    return res.status(500).json({ success: false, message: err.message });
+}
 
 exports.getDashboard = async (req, res) => {
     try {
@@ -237,33 +246,67 @@ exports.getPropertiesForAssign = async (req, res) => {
 };
 
 // GET /api/builder/assign-agent/agents — list agents hired by this builder (from builder_agents + users)
+// Supports optional ?includeFormer=true or ?relationshipStatus=active|former|all (defaults to active).
 exports.getHiredAgents = async (req, res) => {
     try {
         const builderId = req.user.id;
+        const includeFormer = String(req.query.includeFormer || 'false').toLowerCase() === 'true';
+        const rawStatus = String(req.query.relationshipStatus || (includeFormer ? 'all' : 'active')).trim().toLowerCase();
+        const filterStatus = ['active', 'former', 'all'].includes(rawStatus) ? rawStatus : 'active';
+
+        const statusClause = filterStatus === 'all' ? '' : 'AND ba.status = ?';
+        const params = filterStatus === 'all' ? [builderId] : [builderId, filterStatus];
+
         const [rows] = await pool.query(
             `SELECT u.id, u.name, u.email, u.phone, u.profile_image,
-                    ba.hired_at,
-                    a.professional_title, a.agency_name, a.experience_years, a.city
+                    ba.status AS relationship_status, ba.hired_at, ba.removed_at, ba.reactivated_at,
+                    a.professional_title, a.agency_name, a.license_id, a.experience_years, a.city, a.about_me
              FROM builder_agents ba
              JOIN users u ON u.id = ba.agent_id
              LEFT JOIN agents a ON a.user_id = u.id
-             WHERE ba.builder_id = ? AND u.role = 'agent' AND (u.is_blocked = FALSE OR u.is_blocked IS NULL)
-             ORDER BY ba.hired_at DESC`,
-            [builderId]
+             WHERE ba.builder_id = ? ${statusClause}
+               AND u.role = 'agent'
+               AND (u.is_blocked = FALSE OR u.is_blocked IS NULL)
+             ORDER BY FIELD(ba.status, 'active', 'former'), COALESCE(ba.removed_at, ba.hired_at) DESC`,
+            params
         );
-        const list = (rows || []).map((r) => ({
-            id: String(r.id),
-            name: r.name,
-            email: r.email || '',
-            phone: r.phone || '',
-            exp: Number(r.experience_years || 0),
-            rating: 0,
-            deals: 0,
-            city: r.city || '—',
-            spec: r.professional_title || 'Agent',
-            agencyName: r.agency_name || null,
-            avatar: r.profile_image || null,
-        }));
+
+        const metricsMap = await perfService.getBuilderScopedAgentMetricsMap(
+            builderId,
+            (rows || []).map((r) => r.id)
+        );
+
+        const list = (rows || []).map((r) => {
+            const m = metricsMap.get(Number(r.id)) || {};
+            return {
+                id: String(r.id),
+                name: r.name,
+                email: r.email || '',
+                phone: r.phone || '',
+                exp: Number(r.experience_years || 0),
+                rating: 0,
+                deals: m.totalDealsClosed || 0,
+                totalDealsClosed: m.totalDealsClosed || 0,
+                soldCount: m.soldDealsCount || 0,
+                rentedCount: m.rentedDealsCount || 0,
+                assignedListingsCount: m.totalAssignedListings || 0,
+                activeListingsCount: m.activeListingsCount || 0,
+                soldListingsCount: m.soldListingsCount || 0,
+                rentedListingsCount: m.rentedListingsCount || 0,
+                currentActiveAssignmentsCount: m.currentActiveAssignmentsCount || 0,
+                historicalAssignmentsCount: m.historicalAssignmentsCount || 0,
+                city: r.city || '—',
+                spec: r.professional_title || 'Agent',
+                agencyName: r.agency_name || null,
+                licenseId: r.license_id || null,
+                aboutMe: r.about_me || '',
+                avatar: r.profile_image || null,
+                relationshipStatus: r.relationship_status || 'active',
+                hiredAt: r.hired_at || null,
+                removedAt: r.removed_at || null,
+                reactivatedAt: r.reactivated_at || null,
+            };
+        });
         res.json({ success: true, agents: list });
     } catch (err) {
         console.error('getHiredAgents error:', err);
@@ -271,17 +314,20 @@ exports.getHiredAgents = async (req, res) => {
     }
 };
 
-// GET /api/builder/assign-agent/agents/available — registered agents not yet hired by this builder
+// GET /api/builder/assign-agent/agents/available — registered agents not currently actively hired by this builder
 exports.getAvailableAgents = async (req, res) => {
     try {
         const builderId = req.user.id;
         const [rows] = await pool.query(
             `SELECT u.id, u.name, u.email, u.phone, u.profile_image,
-                    a.professional_title, a.agency_name, a.experience_years, a.city
+                    a.professional_title, a.agency_name, a.experience_years, a.city,
+                    ba_former.status AS previous_status
              FROM users u
              LEFT JOIN agents a ON a.user_id = u.id
              LEFT JOIN builder_agents ba 
-               ON ba.agent_id = u.id AND ba.builder_id = ?
+               ON ba.agent_id = u.id AND ba.builder_id = ? AND ba.status = 'active'
+             LEFT JOIN builder_agents ba_former
+               ON ba_former.agent_id = u.id AND ba_former.builder_id = ? AND ba_former.status = 'former'
              LEFT JOIN builder_agent_requests bar
                ON bar.agent_id = u.id AND bar.builder_id = ? AND bar.status = 'pending'
              WHERE u.role = 'agent' 
@@ -289,7 +335,7 @@ exports.getAvailableAgents = async (req, res) => {
                AND ba.id IS NULL
                AND bar.id IS NULL
              ORDER BY u.name ASC`,
-            [builderId, builderId]
+            [builderId, builderId, builderId]
         );
         const list = (rows || []).map((r) => ({
             id: String(r.id),
@@ -303,6 +349,7 @@ exports.getAvailableAgents = async (req, res) => {
             spec: r.professional_title || 'Agent',
             agencyName: r.agency_name || null,
             avatar: r.profile_image || null,
+            isFormer: r.previous_status === 'former',
         }));
         res.json({ success: true, agents: list });
     } catch (err) {
@@ -326,9 +373,9 @@ exports.hireAgent = async (req, res) => {
         if (!userRows || userRows.length === 0) {
             return res.status(404).json({ success: false, message: 'Agent not found' });
         }
-        // If already hired, no need to create a new request
+        // If already actively hired, no need to create a new request
         const [existingHire] = await pool.query(
-            'SELECT id FROM builder_agents WHERE builder_id = ? AND agent_id = ?',
+            "SELECT id FROM builder_agents WHERE builder_id = ? AND agent_id = ? AND status = 'active'",
             [builderId, agentId]
         );
         if (existingHire && existingHire.length > 0) {
@@ -392,12 +439,12 @@ exports.hireAgent = async (req, res) => {
     }
 };
 
-// GET /api/builder/assign-agent/assignments — property_id -> agent_id map for this builder
+// GET /api/builder/assign-agent/assignments — active property_id -> agent_id map for this builder
 exports.getAssignments = async (req, res) => {
     try {
         const builderId = req.user.id;
         const [rows] = await pool.query(
-            'SELECT property_id, agent_id FROM property_agent_assignments WHERE builder_id = ?',
+            "SELECT property_id, agent_id FROM property_agent_assignments WHERE builder_id = ? AND status = 'active'",
             [builderId]
         );
         const assignments = {};
@@ -411,8 +458,9 @@ exports.getAssignments = async (req, res) => {
     }
 };
 
-// POST /api/builder/assign-agent/properties/:propertyId/assign — assign agent to property
+// POST /api/builder/assign-agent/properties/:propertyId/assign — assign agent to property (history-preserving)
 exports.assignAgentToProperty = async (req, res) => {
+    const connection = await pool.getConnection();
     try {
         const builderId = req.user.id;
         const propertyId = parseInt(req.params.propertyId, 10);
@@ -421,38 +469,70 @@ exports.assignAgentToProperty = async (req, res) => {
         if (!propertyId || !agentIdNum) {
             return res.status(400).json({ success: false, message: 'propertyId and agentId required' });
         }
-        const [propRows] = await pool.query(
-            'SELECT id FROM properties WHERE id = ? AND uploaded_by = ?',
+
+        await connection.beginTransaction();
+
+        const [propRows] = await connection.query(
+            'SELECT id, title FROM properties WHERE id = ? AND uploaded_by = ? FOR UPDATE',
             [propertyId, builderId]
         );
         if (!propRows || propRows.length === 0) {
+            await connection.rollback();
             return res.status(404).json({ success: false, message: 'Property not found' });
         }
-        const [agentInTeam] = await pool.query(
-            'SELECT id FROM builder_agents WHERE builder_id = ? AND agent_id = ?',
+        const [agentInTeam] = await connection.query(
+            "SELECT id FROM builder_agents WHERE builder_id = ? AND agent_id = ? AND status = 'active'",
             [builderId, agentIdNum]
         );
         if (!agentInTeam || agentInTeam.length === 0) {
+            await connection.rollback();
             return res.status(400).json({ success: false, message: 'Agent must be hired first' });
         }
-        await pool.query(
-            'INSERT INTO property_agent_assignments (property_id, agent_id, builder_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE agent_id = VALUES(agent_id), builder_id = VALUES(builder_id)',
-            [propertyId, agentIdNum, builderId]
+
+        const [activeRows] = await connection.query(
+            "SELECT id, agent_id FROM property_agent_assignments WHERE property_id = ? AND status = 'active' FOR UPDATE",
+            [propertyId]
         );
-        const [propTitle] = await pool.query('SELECT title FROM properties WHERE id = ?', [propertyId]);
-        const title = (propTitle && propTitle[0] && propTitle[0].title) ? propTitle[0].title : 'Property';
-        await pool.query(
+
+        if (activeRows.length > 0 && Number(activeRows[0].agent_id) === agentIdNum) {
+            await connection.commit();
+            return res.json({ success: true, message: 'Agent already assigned', alreadyAssigned: true });
+        }
+
+        if (activeRows.length > 0) {
+            await connection.query(
+                `UPDATE property_agent_assignments
+                 SET status = 'ended', end_reason = 'reassigned', ended_at = CURRENT_TIMESTAMP, ended_by = ?
+                 WHERE id = ?`,
+                [builderId, activeRows[0].id]
+            );
+        }
+
+        await connection.query(
+            `INSERT INTO property_agent_assignments
+             (property_id, agent_id, builder_id, assignment_origin, status, assigned_by)
+             VALUES (?, ?, ?, 'builder_assigned', 'active', ?)`,
+            [propertyId, agentIdNum, builderId, builderId]
+        );
+
+        const title = propRows[0].title || 'Property';
+        await connection.query(
             'INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id) VALUES (?, ?, ?, ?, ?, ?)',
             [agentIdNum, 'assignment', 'Assigned to property', `You have been assigned to "${title}".`, 'property', propertyId]
         );
+
+        await connection.commit();
         res.json({ success: true, message: 'Agent assigned' });
     } catch (err) {
+        try { await connection.rollback(); } catch (_) { }
         console.error('assignAgentToProperty error:', err);
         res.status(500).json({ success: false, message: err.message });
+    } finally {
+        connection.release();
     }
 };
 
-// DELETE /api/builder/assign-agent/properties/:propertyId/assign — remove assignment
+// DELETE /api/builder/assign-agent/properties/:propertyId/assign — soft-end active assignment (preserves history)
 exports.unassignAgentFromProperty = async (req, res) => {
     try {
         const builderId = req.user.id;
@@ -461,8 +541,10 @@ exports.unassignAgentFromProperty = async (req, res) => {
             return res.status(400).json({ success: false, message: 'propertyId required' });
         }
         const [result] = await pool.query(
-            'DELETE FROM property_agent_assignments WHERE property_id = ? AND builder_id = ?',
-            [propertyId, builderId]
+            `UPDATE property_agent_assignments
+             SET status = 'ended', end_reason = 'unassigned', ended_at = CURRENT_TIMESTAMP, ended_by = ?
+             WHERE property_id = ? AND builder_id = ? AND status = 'active'`,
+            [builderId, propertyId, builderId]
         );
         res.json({ success: true, message: 'Assignment removed', removed: result.affectedRows > 0 });
     } catch (err) {
@@ -505,7 +587,7 @@ exports.getHireRequestById = async (req, res) => {
     }
 };
 
-// GET /api/builder/agents — directory of all registered agents with connection/request status
+// GET /api/builder/agents — directory of all registered agents with connection/request status & builder-scoped metrics
 exports.getAgentsDirectory = async (req, res) => {
     try {
         const builderId = req.user.id;
@@ -513,7 +595,8 @@ exports.getAgentsDirectory = async (req, res) => {
             `SELECT u.id, u.name, u.email, u.phone, u.profile_image,
                     a.professional_title, a.agency_name, a.license_id,
                     a.experience_years, a.city, a.about_me,
-                    ba.id AS connected_id, ba.hired_at AS connected_at,
+                    ba.id AS connected_id, ba.status AS relationship_status,
+                    ba.hired_at AS connected_at, ba.removed_at, ba.reactivated_at,
                     bar.id AS request_id, bar.status AS request_status,
                     bar.initiated_by, bar.created_at AS request_created_at, bar.decided_at AS request_decided_at,
                     (SELECT COUNT(DISTINCT p.id)
@@ -535,9 +618,17 @@ exports.getAgentsDirectory = async (req, res) => {
             [builderId, builderId]
         );
 
+        const metricsMap = await perfService.getBuilderScopedAgentMetricsMap(
+            builderId,
+            (rows || []).map((r) => r.id)
+        );
+
         const agents = (rows || []).map((r) => {
-            const isConnected = Boolean(r.connected_id);
+            const relationshipStatus = r.relationship_status || 'none';
+            const isConnected = relationshipStatus === 'active';
+            const isFormer = relationshipStatus === 'former';
             const requestStatus = isConnected ? 'accepted' : (r.request_status || 'none');
+            const m = metricsMap.get(Number(r.id)) || {};
             return {
                 id: r.id,
                 name: r.name,
@@ -551,8 +642,19 @@ exports.getAgentsDirectory = async (req, res) => {
                 city: r.city || '',
                 aboutMe: r.about_me || '',
                 totalListings: Number(r.total_listings || 0),
+                builderAssignedListingsCount: m.totalAssignedListings || 0,
+                activeListingsCount: m.activeListingsCount || 0,
+                soldListingsCount: m.soldListingsCount || 0,
+                rentedListingsCount: m.rentedListingsCount || 0,
+                dealsClosed: m.totalDealsClosed || 0,
+                soldCount: m.soldDealsCount || 0,
+                rentedCount: m.rentedDealsCount || 0,
                 isConnected,
+                isFormer,
+                relationshipStatus,
                 connectedAt: r.connected_at || null,
+                removedAt: r.removed_at || null,
+                reactivatedAt: r.reactivated_at || null,
                 requestId: r.request_id || null,
                 requestStatus,
                 initiatedBy: r.initiated_by || null,
@@ -597,8 +699,9 @@ exports.getIncomingAgentRequests = async (req, res) => {
     }
 };
 
-// POST /api/builder/agent-requests/:id/accept — builder accepts an Agent -> Builder request
+// POST /api/builder/agent-requests/:id/accept — builder accepts an Agent -> Builder request (reactivates if former)
 exports.acceptAgentRequest = async (req, res) => {
+    const connection = await pool.getConnection();
     try {
         const builderId = req.user.id;
         const requestId = parseInt(req.params.id, 10);
@@ -606,43 +709,55 @@ exports.acceptAgentRequest = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Invalid request ID' });
         }
 
-        const [rows] = await pool.query(
-            'SELECT id, builder_id, agent_id, initiated_by, status FROM builder_agent_requests WHERE id = ?',
+        await connection.beginTransaction();
+
+        const [rows] = await connection.query(
+            'SELECT id, builder_id, agent_id, initiated_by, status FROM builder_agent_requests WHERE id = ? FOR UPDATE',
             [requestId]
         );
         if (!rows || rows.length === 0) {
+            await connection.rollback();
             return res.status(404).json({ success: false, message: 'Connection request not found' });
         }
 
         const reqRow = rows[0];
         if (reqRow.builder_id !== builderId || reqRow.initiated_by !== 'agent') {
+            await connection.rollback();
             return res.status(403).json({ success: false, message: 'You are not allowed to act on this request' });
         }
         if (reqRow.status !== 'pending') {
+            await connection.rollback();
             return res.status(400).json({ success: false, message: `Request is already ${reqRow.status}` });
         }
 
-        await pool.query(
+        await connection.query(
             "UPDATE builder_agent_requests SET status = 'accepted', decided_at = CURRENT_TIMESTAMP WHERE id = ?",
             [requestId]
         );
 
-        await pool.query(
-            'INSERT IGNORE INTO builder_agents (builder_id, agent_id) VALUES (?, ?)',
+        // NOTE: reactivated_at MUST precede status = 'active' because MySQL evaluates assignments left-to-right.
+        await connection.query(
+            `INSERT INTO builder_agents (builder_id, agent_id, status)
+             VALUES (?, ?, 'active')
+             ON DUPLICATE KEY UPDATE
+               reactivated_at = IF(status = 'former', CURRENT_TIMESTAMP, reactivated_at),
+               status = 'active',
+               removed_at = NULL,
+               removed_by = NULL`,
             [builderId, reqRow.agent_id]
         );
 
-        await pool.query(
+        await connection.query(
             `UPDATE notifications
              SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
              WHERE user_id = ? AND related_entity_type = 'builder_agent_request' AND related_entity_id = ? AND is_read = FALSE`,
             [builderId, requestId]
         );
 
-        const [builderRows] = await pool.query('SELECT name FROM users WHERE id = ?', [builderId]);
+        const [builderRows] = await connection.query('SELECT name FROM users WHERE id = ?', [builderId]);
         const builderName = builderRows?.[0]?.name || 'A builder';
 
-        await pool.query(
+        await connection.query(
             `INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id)
              VALUES (?, 'hire_response', ?, ?, 'builder_agent_request', ?)`,
             [
@@ -653,10 +768,14 @@ exports.acceptAgentRequest = async (req, res) => {
             ]
         );
 
+        await connection.commit();
         res.json({ success: true, message: 'Connection request accepted' });
     } catch (err) {
+        try { await connection.rollback(); } catch (_) { }
         console.error('acceptAgentRequest error:', err);
         res.status(500).json({ success: false, message: err.message });
+    } finally {
+        connection.release();
     }
 };
 
@@ -715,6 +834,90 @@ exports.rejectAgentRequest = async (req, res) => {
     } catch (err) {
         console.error('rejectAgentRequest error:', err);
         res.status(500).json({ success: false, message: err.message });
+    }
+};
+
+// ─── Phase 3: Builder Agent Performance, Listings, Lifecycle & Deal APIs ────
+
+// GET /api/builder/agents/performance
+exports.getAgentsPerformance = async (req, res) => {
+    try {
+        const result = await perfService.getBuilderAgentPerformanceList(req.user.id, req.query || {});
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        return handleServiceError(res, err, 'getAgentsPerformance');
+    }
+};
+
+// GET /api/builder/agents/:agentId/performance
+exports.getAgentPerformanceById = async (req, res) => {
+    try {
+        const result = await perfService.getBuilderAgentPerformanceById(req.user.id, req.params.agentId);
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        return handleServiceError(res, err, 'getAgentPerformanceById');
+    }
+};
+
+// GET /api/builder/agents/:agentId/listings
+exports.getAgentListings = async (req, res) => {
+    try {
+        const result = await perfService.getBuilderAgentListings(req.user.id, req.params.agentId, req.query || {});
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        return handleServiceError(res, err, 'getAgentListings');
+    }
+};
+
+// POST /api/builder/agents/:agentId/remove
+exports.removeAgent = async (req, res) => {
+    try {
+        const result = await perfService.removeAgentFromBuilderTeam(req.user.id, req.params.agentId);
+        return res.json({
+            success: true,
+            message: 'Agent marked as former. Assignment and deal history preserved.',
+            ...result,
+        });
+    } catch (err) {
+        return handleServiceError(res, err, 'removeAgent');
+    }
+};
+
+// POST /api/builder/deals
+exports.createDeal = async (req, res) => {
+    try {
+        const deal = await perfService.recordPropertyDeal(req.user.id, req.body || {});
+        return res.status(201).json({
+            success: true,
+            message: 'Deal recorded successfully',
+            deal,
+        });
+    } catch (err) {
+        return handleServiceError(res, err, 'createDeal');
+    }
+};
+
+// GET /api/builder/deals
+exports.getDeals = async (req, res) => {
+    try {
+        const result = await perfService.listBuilderDeals(req.user.id, req.query || {});
+        return res.json({ success: true, ...result });
+    } catch (err) {
+        return handleServiceError(res, err, 'getDeals');
+    }
+};
+
+// PATCH /api/builder/deals/:dealId/void
+exports.voidDeal = async (req, res) => {
+    try {
+        const deal = await perfService.voidPropertyDeal(req.user.id, req.params.dealId, req.body || {});
+        return res.json({
+            success: true,
+            message: 'Deal voided successfully',
+            deal,
+        });
+    } catch (err) {
+        return handleServiceError(res, err, 'voidDeal');
     }
 };
 

@@ -4,6 +4,7 @@ const pool = require("../config/db");
 
 // POST /api/agent/hire-requests/:id/accept
 exports.acceptHireRequest = async (req, res) => {
+    const connection = await pool.getConnection();
     try {
         const agentId = req.user.id;
         const requestId = parseInt(req.params.id, 10);
@@ -11,35 +12,47 @@ exports.acceptHireRequest = async (req, res) => {
             return res.status(400).json({ success: false, message: "Invalid request ID" });
         }
 
-        const [rows] = await pool.query(
-            "SELECT id, builder_id, agent_id, initiated_by, status FROM builder_agent_requests WHERE id = ?",
+        await connection.beginTransaction();
+
+        const [rows] = await connection.query(
+            "SELECT id, builder_id, agent_id, initiated_by, status FROM builder_agent_requests WHERE id = ? FOR UPDATE",
             [requestId]
         );
         if (!rows || rows.length === 0) {
+            await connection.rollback();
             return res.status(404).json({ success: false, message: "Hire request not found" });
         }
         const reqRow = rows[0];
         if (reqRow.agent_id !== agentId || reqRow.initiated_by !== "builder") {
+            await connection.rollback();
             return res.status(403).json({ success: false, message: "You are not allowed to act on this request" });
         }
         if (reqRow.status !== "pending") {
+            await connection.rollback();
             return res.status(400).json({ success: false, message: `Request is already ${reqRow.status}` });
         }
 
         // Mark request accepted
-        await pool.query(
+        await connection.query(
             "UPDATE builder_agent_requests SET status = 'accepted', decided_at = CURRENT_TIMESTAMP WHERE id = ?",
             [requestId]
         );
 
-        // Ensure builder_agents link exists
-        await pool.query(
-            "INSERT IGNORE INTO builder_agents (builder_id, agent_id) VALUES (?, ?)",
+        // Create active builder_agents link or reactivate a former relationship without losing history
+        // NOTE: reactivated_at MUST precede status = 'active' because MySQL evaluates assignments left-to-right.
+        await connection.query(
+            `INSERT INTO builder_agents (builder_id, agent_id, status)
+             VALUES (?, ?, 'active')
+             ON DUPLICATE KEY UPDATE
+               reactivated_at = IF(status = 'former', CURRENT_TIMESTAMP, reactivated_at),
+               status = 'active',
+               removed_at = NULL,
+               removed_by = NULL`,
             [reqRow.builder_id, agentId]
         );
 
         // Mark corresponding agent notification as read
-        await pool.query(
+        await connection.query(
             `UPDATE notifications
              SET is_read = TRUE, read_at = CURRENT_TIMESTAMP
              WHERE user_id = ? AND related_entity_type = 'builder_agent_request' AND related_entity_id = ? AND is_read = FALSE`,
@@ -47,13 +60,13 @@ exports.acceptHireRequest = async (req, res) => {
         );
 
         // Notify builder
-        const [agentRows] = await pool.query(
+        const [agentRows] = await connection.query(
             "SELECT name FROM users WHERE id = ?",
             [agentId]
         );
         const agentName = agentRows && agentRows[0] && agentRows[0].name ? agentRows[0].name : "An agent";
 
-        await pool.query(
+        await connection.query(
             "INSERT INTO notifications (user_id, type, title, body, related_entity_type, related_entity_id) VALUES (?, ?, ?, ?, ?, ?)",
             [
                 reqRow.builder_id,
@@ -65,10 +78,14 @@ exports.acceptHireRequest = async (req, res) => {
             ]
         );
 
+        await connection.commit();
         res.json({ success: true, message: "Hire request accepted" });
     } catch (err) {
+        try { await connection.rollback(); } catch (_) { }
         console.error("acceptHireRequest error:", err);
         res.status(500).json({ success: false, message: err.message });
+    } finally {
+        connection.release();
     }
 };
 
@@ -190,7 +207,7 @@ exports.getMyBuilders = async (req, res) => {
              FROM builder_agents ba
              JOIN users u ON ba.builder_id = u.id
              LEFT JOIN builders b ON b.user_id = u.id
-             WHERE ba.agent_id = ?
+             WHERE ba.agent_id = ? AND ba.status = 'active'
              ORDER BY u.name ASC`,
             [agentId]
         );
@@ -217,7 +234,7 @@ exports.getBuildersDirectory = async (req, res) => {
                     (SELECT COUNT(*) FROM properties p WHERE p.uploaded_by = u.id) AS total_listings
              FROM users u
              LEFT JOIN builders b ON b.user_id = u.id
-             LEFT JOIN builder_agents ba ON ba.builder_id = u.id AND ba.agent_id = ?
+             LEFT JOIN builder_agents ba ON ba.builder_id = u.id AND ba.agent_id = ? AND ba.status = 'active'
              LEFT JOIN builder_agent_requests bar ON bar.id = (
                  SELECT MAX(r.id)
                  FROM builder_agent_requests r
@@ -283,9 +300,9 @@ exports.requestBuilder = async (req, res) => {
             return res.status(404).json({ success: false, message: "Builder not found" });
         }
 
-        // Prevent request if already connected
+        // Prevent request if already actively connected
         const [existingConn] = await pool.query(
-            "SELECT id FROM builder_agents WHERE builder_id = ? AND agent_id = ?",
+            "SELECT id FROM builder_agents WHERE builder_id = ? AND agent_id = ? AND status = 'active'",
             [builderId, agentId]
         );
         if (existingConn && existingConn.length > 0) {
