@@ -201,7 +201,14 @@ exports.getAllChats = async (req, res) => {
         u.name AS other_user_name,
         u.profile_image AS other_user_image,
         m.message AS last_message,
-        m.sent_at AS timestamp
+        m.sent_at AS timestamp,
+        (
+          SELECT COUNT(*)
+          FROM messages um
+          WHERE um.chat_id = c.id
+            AND um.sender_id != ?
+            AND um.is_read = 0
+        ) AS unread
       FROM chats c
 
       -- Get last message reliably using max ID
@@ -226,10 +233,12 @@ exports.getAllChats = async (req, res) => {
       WHERE c.user1_id = ? OR c.user2_id = ?
 
       ORDER BY m.sent_at DESC
-    `, [userId, userId, userId, userId]);
+    `, [userId, userId, userId, userId, userId]);
 
         const normalizedChats = (chats || []).map(c => ({
             ...c,
+            unread: Number(c.unread || 0),
+            unread_count: Number(c.unread || 0),
             property_price: toNumericPrice(c.property_price),
             currency_code: c.currency_code || 'AED',
             emirate_label: c.emirate ? EMIRATE_LABELS[c.emirate] || c.emirate : null,

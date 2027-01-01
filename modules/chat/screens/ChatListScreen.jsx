@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,8 @@ import {
   Dimensions,
   Platform,
   KeyboardAvoidingView,
+  RefreshControl,
+  AppState,
 } from 'react-native';
 import {
   Home,
@@ -56,20 +58,32 @@ const ImageWithFallback = ({ src, alt, style }) => {
 };
 
 // ChatListItem Component
-const ChatListItem = ({ chat, onPress }) => {
+const ChatListItem = ({ chat, onPress, isAgent }) => {
+  const unreadCount = Math.max(0, Number(chat.unreadCount) || 0);
+  const hasUnread = unreadCount > 0;
+  const showAgentUnreadHighlight = Boolean(isAgent && hasUnread);
+  const badgeLabel = unreadCount > 99 ? '99+' : String(unreadCount);
+
   return (
     <TouchableOpacity
-      style={styles.chatCard}
+      style={[
+        styles.chatCard,
+        showAgentUnreadHighlight && styles.agentUnreadCard,
+      ]}
       onPress={onPress}
       activeOpacity={0.7}
     >
+      {showAgentUnreadHighlight && <View style={styles.agentUnreadAccent} />}
       <View style={styles.chatContent}>
         {/* Avatar */}
         <View style={styles.avatarContainer}>
           <ImageWithFallback
             src={chat.avatar}
             alt={chat.name}
-            style={styles.avatar}
+            style={[
+              styles.avatar,
+              showAgentUnreadHighlight && styles.agentUnreadAvatar,
+            ]}
           />
           {chat.online && <View style={styles.onlineIndicator} />}
         </View>
@@ -78,25 +92,49 @@ const ChatListItem = ({ chat, onPress }) => {
         <View style={styles.chatTextContainer}>
           <View style={styles.chatHeader}>
             <View style={styles.chatHeaderLeft}>
-              <Text style={styles.chatName} numberOfLines={1}>
-                {chat.name}
-              </Text>
+              <View style={styles.chatNameRow}>
+                {showAgentUnreadHighlight && (
+                  <View style={styles.agentUnreadDot} />
+                )}
+                <Text
+                  style={[
+                    styles.chatName,
+                    showAgentUnreadHighlight && styles.agentUnreadChatName,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {chat.name}
+                </Text>
+              </View>
               <Text style={styles.chatProperty} numberOfLines={1}>
                 {chat.property}
               </Text>
             </View>
             <View style={styles.chatHeaderRight}>
-              <Text style={styles.timestamp}>{chat.timestamp}</Text>
-              {chat.unreadCount > 0 && (
+              <Text
+                style={[
+                  styles.timestamp,
+                  showAgentUnreadHighlight && styles.agentUnreadTimestamp,
+                ]}
+              >
+                {chat.timestamp}
+              </Text>
+              {hasUnread && (
                 <View style={styles.unreadBadge}>
-                  <Text style={styles.unreadText}>{chat.unreadCount}</Text>
+                  <Text style={styles.unreadText}>{badgeLabel}</Text>
                 </View>
               )}
             </View>
           </View>
 
           {/* Last Message */}
-          <Text style={styles.lastMessage} numberOfLines={2}>
+          <Text
+            style={[
+              styles.lastMessage,
+              showAgentUnreadHighlight && styles.agentUnreadLastMessage,
+            ]}
+            numberOfLines={2}
+          >
             {chat.lastMessage}
           </Text>
         </View>
@@ -106,14 +144,57 @@ const ChatListItem = ({ chat, onPress }) => {
 };
 
 // Main ChatListScreen Component
-export default function ChatListScreen({ navigation, onBack, route }) {
+export default function ChatListScreen({ navigation, onBack, route, user: propUser }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [chats, setChats] = useState([]);
+  const [currentUser, setCurrentUser] = useState(propUser || null);
+  const [refreshing, setRefreshing] = useState(false);
+  const isMountedRef = useRef(true);
+  const isFetchingRef = useRef(false);
 
+  const activeUser = propUser || currentUser;
+  const isAgent = String(activeUser?.role || '').trim().toLowerCase() === 'agent';
 
-  const fetchChats = async () => {
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (propUser) {
+      setCurrentUser(propUser);
+      return;
+    }
+
+    let cancelled = false;
+    const loadStoredUser = async () => {
+      try {
+        const storedUser = await AsyncStorage.getItem('user');
+        if (!cancelled && storedUser) {
+          setCurrentUser(JSON.parse(storedUser));
+        }
+      } catch (err) {
+        console.error('Error loading user in ChatListScreen:', err);
+      }
+    };
+    loadStoredUser();
+    return () => {
+      cancelled = true;
+    };
+  }, [propUser]);
+
+  const fetchChats = useCallback(async ({ isRefresh = false } = {}) => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
+    if (isRefresh && isMountedRef.current) {
+      setRefreshing(true);
+    }
+
     try {
       const token = await AsyncStorage.getItem('authToken');
+      if (!token) return;
 
       const res = await fetch(`${API_BASE_URL}/chats`, {
         headers: { Authorization: `Bearer ${token}` }
@@ -121,23 +202,25 @@ export default function ChatListScreen({ navigation, onBack, route }) {
 
       const data = await res.json();
 
-      if (res.ok) {
-        console.log("Chats:", data);
-
-        // 🔥 MAP backend → UI format & Safety check for unique IDs
+      if (res.ok && isMountedRef.current) {
+        const rows = Array.isArray(data) ? data : [];
         const fetchVersion = Date.now();
         const seenIds = new Set();
-        const formatted = data
+        const formatted = rows
           .map(chat => {
             const rawImage = chat.other_user_image || chat.image;
             const normalizedImage = typeof rawImage === 'string' ? rawImage.trim() : rawImage;
+            const unreadCount = Math.max(
+              0,
+              Number(chat.unread ?? chat.unread_count ?? 0) || 0
+            );
             return {
               id: chat.chat_id,
               name: chat.other_user_name || "User",
               property: chat.property_title || "Property",
               lastMessage: chat.last_message || "",
               timestamp: chat.timestamp || "",
-              unreadCount: chat.unread || 0,
+              unreadCount,
               avatar: normalizedImage
                 ? getImageUrl(normalizedImage, { cacheBust: fetchVersion })
                 : null,
@@ -154,22 +237,52 @@ export default function ChatListScreen({ navigation, onBack, route }) {
       }
     } catch (err) {
       console.error("Error fetching chats:", err);
+    } finally {
+      isFetchingRef.current = false;
+      if (isRefresh && isMountedRef.current) {
+        setRefreshing(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchChats();
 
+    const intervalId = setInterval(() => {
+      fetchChats();
+    }, 6000);
+
+    const unsubscribeFocus =
+      typeof navigation?.addListener === 'function'
+        ? navigation.addListener('focus', () => {
+            fetchChats();
+          })
+        : null;
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        fetchChats();
+      }
+    });
+
+    let routeTimerId = null;
     if (route?.params?.chatId) {
       const chatId = route.params.chatId;
 
-      setTimeout(() => {
+      routeTimerId = setTimeout(() => {
         navigation.navigate('chat', {
           chatId: chatId
         });
       }, 100);
     }
-  }, []);
+
+    return () => {
+      clearInterval(intervalId);
+      if (routeTimerId) clearTimeout(routeTimerId);
+      if (typeof unsubscribeFocus === 'function') unsubscribeFocus();
+      appStateSub?.remove?.();
+    };
+  }, [fetchChats, navigation, route?.params?.chatId]);
 
   // Filter chats based on search query
   const filteredChats = chats.filter(chat =>
@@ -309,12 +422,21 @@ export default function ChatListScreen({ navigation, onBack, route }) {
         contentContainerStyle={styles.chatListContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => fetchChats({ isRefresh: true })}
+            colors={['#2D6A4F']}
+            tintColor="#2D6A4F"
+          />
+        }
       >
         {filteredChats.length > 0 ? (
           filteredChats.map((chat) => (
             <ChatListItem
               key={chat.id}
               chat={chat}
+              isAgent={isAgent}
               onPress={() => handleChatPress(chat.id)}
             />
           ))
@@ -491,11 +613,27 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     borderWidth: 1,
     borderColor: '#F3F4F6',
+    position: 'relative',
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
     elevation: 2,
+  },
+  agentUnreadCard: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
+    shadowColor: '#2D6A4F',
+    shadowOpacity: 0.09,
+  },
+  agentUnreadAccent: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 4,
+    backgroundColor: '#2D6A4F',
   },
   chatContent: {
     flexDirection: 'row',
@@ -511,6 +649,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#E5E7EB',
     borderWidth: 2,
     borderColor: '#F3F4F6',
+  },
+  agentUnreadAvatar: {
+    borderColor: '#86EFAC',
   },
   onlineIndicator: {
     position: 'absolute',
@@ -545,11 +686,26 @@ const styles = StyleSheet.create({
     flex: 1,
     marginRight: 8,
   },
+  chatNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  agentUnreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#16A34A',
+    marginRight: 6,
+  },
   chatName: {
+    flexShrink: 1,
     fontSize: 16,
     fontWeight: '700',
     color: '#111827',
-    marginBottom: 4,
+  },
+  agentUnreadChatName: {
+    color: '#0F291E',
   },
   chatProperty: {
     fontSize: 13,
@@ -564,6 +720,10 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     marginBottom: 6,
     fontWeight: '500',
+  },
+  agentUnreadTimestamp: {
+    color: '#1E6044',
+    fontWeight: '600',
   },
   unreadBadge: {
     backgroundColor: '#2D6A4F',
@@ -583,6 +743,10 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#6B7280',
     lineHeight: 20,
+  },
+  agentUnreadLastMessage: {
+    color: '#111827',
+    fontWeight: '600',
   },
   emptyState: {
     paddingVertical: 64,
