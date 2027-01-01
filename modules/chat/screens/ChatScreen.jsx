@@ -44,6 +44,11 @@ import {
   buildCloseDealPayload,
   fetchEligibleAgentsForProperty,
 } from '../utils/dealAttributionUtils';
+import {
+  canShowChatInquiryActions,
+  submitInquiryDecision,
+} from '../utils/inquiryDecisionUtils';
+import { useNotifications } from '../../../context/NotificationsContext';
 
 // ─── Formatting & Context Helpers ─────────────────────────────────────────────
 
@@ -82,7 +87,7 @@ const formatInquiryStatus = (status) => {
     pending: { label: 'Pending', bg: '#FEF3C7', color: '#B45309' },
     accepted: { label: 'Accepted', bg: '#DCFCE7', color: '#15803D' },
     deal_closed: { label: 'Deal Closed', bg: '#DBEAFE', color: '#1D4ED8' },
-    rejected: { label: 'Declined', bg: '#FEE2E2', color: '#B91C1C' },
+    rejected: { label: 'Rejected', bg: '#FEE2E2', color: '#B91C1C' },
   };
   return map[status] || null;
 };
@@ -278,6 +283,14 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
   const [isClosingDeal, setIsClosingDeal] = useState(false);
   const [closeDealError, setCloseDealError] = useState('');
   const closingDealLockRef = useRef(false);
+
+  // Phase 4: Agent inquiry Accept / Reject state (strictly separate from close-deal attribution)
+  const { refreshUnreadCount } = useNotifications();
+  const [inquiryDecisionActioning, setInquiryDecisionActioning] = useState(null); // 'accept' | 'reject'
+  const [rejectInquiryModalVisible, setRejectInquiryModalVisible] = useState(false);
+  const [rejectInquiryReason, setRejectInquiryReason] = useState('');
+  const [rejectInquiryError, setRejectInquiryError] = useState('');
+  const inquiryDecisionLockRef = useRef(false);
 
   useEffect(() => {
     setAvatarCacheBust(Date.now());
@@ -693,7 +706,150 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
     .join(' · ');
 
   const showCloseDeal = isResponsibleParty && chatContext?.inquiry_status === 'accepted';
+  const showInquiryDecisionBar = canShowChatInquiryActions({
+    actorRole: normalizedActorRole,
+    actorUserId: myId,
+    chatContext,
+    routeInquiryId: inquiryId,
+  });
   const inquiryBadge = formatInquiryStatus(chatContext?.inquiry_status);
+
+  const handleAcceptChatInquiry = useCallback(async () => {
+    if (!showInquiryDecisionBar || inquiryDecisionLockRef.current || inquiryDecisionActioning) {
+      return;
+    }
+    const effectiveInquiryId = chatContext?.inquiry_id || inquiryId;
+    if (!effectiveInquiryId) {
+      Alert.alert('Error', 'Inquiry information missing');
+      return;
+    }
+
+    inquiryDecisionLockRef.current = true;
+    setInquiryDecisionActioning('accept');
+    try {
+      const token = await AsyncStorage.getItem('authToken');
+      const res = await submitInquiryDecision({
+        apiBaseUrl: API_BASE_URL,
+        token,
+        inquiryId: effectiveInquiryId,
+        action: 'accept',
+      });
+      if (res.ok) {
+        setChatContext((prev) =>
+          prev ? { ...prev, inquiry_status: 'accepted' } : prev
+        );
+        await fetchMessages();
+        refreshUnreadCount();
+        Alert.alert(
+          'Inquiry Accepted',
+          'The buyer inquiry has been accepted.'
+        );
+      } else if (res.alreadyDecided) {
+        await fetchMessages();
+        refreshUnreadCount();
+        Alert.alert(
+          'Already Decided',
+          'This inquiry has already been responded to. Status refreshed.'
+        );
+      } else {
+        Alert.alert('Error', res.message || 'Failed to accept inquiry');
+      }
+    } catch (err) {
+      console.error('handleAcceptChatInquiry error:', err);
+      Alert.alert('Error', 'Unable to connect to server. Please try again.');
+    } finally {
+      inquiryDecisionLockRef.current = false;
+      setInquiryDecisionActioning(null);
+    }
+  }, [
+    showInquiryDecisionBar,
+    inquiryDecisionActioning,
+    chatContext?.inquiry_id,
+    inquiryId,
+    fetchMessages,
+    refreshUnreadCount,
+  ]);
+
+  const handleOpenRejectInquiryModal = useCallback(() => {
+    if (!showInquiryDecisionBar || inquiryDecisionLockRef.current || inquiryDecisionActioning) {
+      return;
+    }
+    setRejectInquiryReason('');
+    setRejectInquiryError('');
+    setRejectInquiryModalVisible(true);
+  }, [showInquiryDecisionBar, inquiryDecisionActioning]);
+
+  const handleCancelRejectInquiryModal = useCallback(() => {
+    if (inquiryDecisionActioning || inquiryDecisionLockRef.current) return;
+    setRejectInquiryModalVisible(false);
+    setRejectInquiryReason('');
+    setRejectInquiryError('');
+  }, [inquiryDecisionActioning]);
+
+  const handleConfirmRejectChatInquiry = useCallback(async () => {
+    if (!showInquiryDecisionBar || inquiryDecisionLockRef.current || inquiryDecisionActioning) {
+      return;
+    }
+    const effectiveInquiryId = chatContext?.inquiry_id || inquiryId;
+    if (!effectiveInquiryId) {
+      setRejectInquiryError('Inquiry information missing');
+      return;
+    }
+
+    inquiryDecisionLockRef.current = true;
+    setInquiryDecisionActioning('reject');
+    setRejectInquiryError('');
+    try {
+      const token = await AsyncStorage.getItem('authToken');
+      const res = await submitInquiryDecision({
+        apiBaseUrl: API_BASE_URL,
+        token,
+        inquiryId: effectiveInquiryId,
+        action: 'reject',
+        rejectionReason: rejectInquiryReason,
+      });
+      if (res.ok) {
+        setRejectInquiryModalVisible(false);
+        setRejectInquiryReason('');
+        setChatContext((prev) =>
+          prev
+            ? {
+                ...prev,
+                inquiry_status: 'rejected',
+                inquiry_rejection_reason: res.rejectionReason,
+              }
+            : prev
+        );
+        await fetchMessages();
+        refreshUnreadCount();
+        Alert.alert('Inquiry Rejected', 'The buyer inquiry has been rejected.');
+      } else if (res.alreadyDecided) {
+        setRejectInquiryModalVisible(false);
+        await fetchMessages();
+        refreshUnreadCount();
+        Alert.alert(
+          'Already Decided',
+          'This inquiry has already been responded to. Status refreshed.'
+        );
+      } else {
+        setRejectInquiryError(res.message || 'Failed to reject inquiry');
+      }
+    } catch (err) {
+      console.error('handleConfirmRejectChatInquiry error:', err);
+      setRejectInquiryError('Unable to connect to server. Please try again.');
+    } finally {
+      inquiryDecisionLockRef.current = false;
+      setInquiryDecisionActioning(null);
+    }
+  }, [
+    showInquiryDecisionBar,
+    inquiryDecisionActioning,
+    chatContext?.inquiry_id,
+    inquiryId,
+    rejectInquiryReason,
+    fetchMessages,
+    refreshUnreadCount,
+  ]);
   const hasPropertyCard = Boolean(chatContext?.property_id || chatContext?.property_title);
   const canSend = Boolean(message.trim()) && !isSending;
 
@@ -834,6 +990,71 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
               </View>
             )}
           </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Pending Buyer Inquiry Action Bar (Agent-owned pending inquiries only) */}
+      {showInquiryDecisionBar && (
+        <View style={styles.inquiryActionBar}>
+          <View style={styles.inquiryActionTop}>
+            <AlertCircle size={15} color="#B45309" strokeWidth={2.3} />
+            <Text style={styles.inquiryActionPrompt}>
+              Buyer inquiry is pending your decision
+            </Text>
+          </View>
+          <View style={styles.inquiryActionBtns}>
+            <TouchableOpacity
+              style={[
+                styles.inquiryRejectBtn,
+                !!inquiryDecisionActioning && styles.attrBtnDisabled,
+              ]}
+              onPress={handleOpenRejectInquiryModal}
+              disabled={!!inquiryDecisionActioning}
+              activeOpacity={0.82}
+            >
+              {inquiryDecisionActioning === 'reject' ? (
+                <ActivityIndicator size="small" color="#DC2626" />
+              ) : (
+                <>
+                  <X size={15} color="#DC2626" strokeWidth={2.4} />
+                  <Text style={styles.inquiryRejectBtnText}>Reject</Text>
+                </>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.inquiryAcceptBtn,
+                !!inquiryDecisionActioning && styles.attrBtnDisabled,
+              ]}
+              onPress={handleAcceptChatInquiry}
+              disabled={!!inquiryDecisionActioning}
+              activeOpacity={0.82}
+            >
+              {inquiryDecisionActioning === 'accept' ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <>
+                  <Check size={15} color="#FFFFFF" strokeWidth={2.6} />
+                  <Text style={styles.inquiryAcceptBtnText}>Accept</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {/* Rejected reason note when inquiry was rejected */}
+      {Boolean(
+        chatContext?.inquiry_id &&
+          chatContext?.inquiry_status === 'rejected' &&
+          chatContext?.inquiry_rejection_reason
+      ) && (
+        <View style={styles.inquiryRejectedNote}>
+          <AlertCircle size={14} color="#B91C1C" strokeWidth={2.2} />
+          <Text style={styles.inquiryRejectedNoteText} numberOfLines={2}>
+            {`Inquiry rejected: ${chatContext.inquiry_rejection_reason}`}
+          </Text>
         </View>
       )}
 
@@ -1308,6 +1529,70 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
                     <Check size={16} color="#FFFFFF" strokeWidth={2.6} />
                     <Text style={styles.attrConfirmBtnText}>Confirm & Close Deal</Text>
                   </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Reject Inquiry Confirmation Modal (Agent-owned pending inquiry chats) */}
+      <Modal
+        visible={rejectInquiryModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCancelRejectInquiryModal}
+      >
+        <View style={styles.inqModalBackdrop}>
+          <View style={styles.inqModalCard}>
+            <Text style={styles.inqModalTitle}>Reject Inquiry</Text>
+            <Text style={styles.inqModalSub}>
+              Are you sure you want to reject this buyer inquiry? You can optionally provide a reason.
+            </Text>
+            <TextInput
+              style={styles.inqModalInput}
+              placeholder="Reason for rejection (optional)"
+              placeholderTextColor="#94A3B8"
+              value={rejectInquiryReason}
+              onChangeText={(txt) => {
+                setRejectInquiryReason(txt);
+                if (rejectInquiryError) setRejectInquiryError('');
+              }}
+              multiline
+              numberOfLines={3}
+              textAlignVertical="top"
+              maxLength={400}
+              editable={!inquiryDecisionActioning}
+              underlineColorAndroid="transparent"
+            />
+            {!!rejectInquiryError && (
+              <Text style={styles.inqModalError}>{rejectInquiryError}</Text>
+            )}
+            <View style={styles.inqModalBtns}>
+              <TouchableOpacity
+                style={[
+                  styles.inqModalCancelBtn,
+                  !!inquiryDecisionActioning && styles.attrBtnDisabled,
+                ]}
+                onPress={handleCancelRejectInquiryModal}
+                disabled={!!inquiryDecisionActioning}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.inqModalCancelTxt}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.inqModalConfirmBtn,
+                  !!inquiryDecisionActioning && styles.attrBtnDisabled,
+                ]}
+                onPress={handleConfirmRejectChatInquiry}
+                disabled={!!inquiryDecisionActioning}
+                activeOpacity={0.85}
+              >
+                {inquiryDecisionActioning === 'reject' ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.inqModalConfirmTxt}>Confirm Reject</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -2123,5 +2408,150 @@ const styles = StyleSheet.create({
   },
   attrBtnDisabled: {
     opacity: 0.6,
+  },
+
+  // Phase 4: Pending Buyer Inquiry Action Bar & Reject Modal
+  inquiryActionBar: {
+    backgroundColor: '#FFFBEB',
+    borderBottomWidth: 1,
+    borderBottomColor: '#FDE68A',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  inquiryActionTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  inquiryActionPrompt: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  inquiryActionBtns: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  inquiryRejectBtn: {
+    flex: 1,
+    height: 38,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  inquiryRejectBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  inquiryAcceptBtn: {
+    flex: 1,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: '#1B5E3B',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  inquiryAcceptBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  inquiryRejectedNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: '#FEF2F2',
+    borderBottomWidth: 1,
+    borderBottomColor: '#FECACA',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  inquiryRejectedNoteText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#B91C1C',
+  },
+  inqModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  inqModalCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 18,
+    gap: 12,
+  },
+  inqModalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  inqModalSub: {
+    fontSize: 13,
+    color: '#475569',
+    lineHeight: 19,
+  },
+  inqModalInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    padding: 11,
+    fontSize: 14,
+    color: '#0F172A',
+    minHeight: 82,
+    ...Platform.select({ web: { outlineStyle: 'none' } }),
+  },
+  inqModalError: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#DC2626',
+  },
+  inqModalBtns: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 2,
+  },
+  inqModalCancelBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 10,
+    paddingVertical: 11,
+  },
+  inqModalCancelTxt: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  inqModalConfirmBtn: {
+    flex: 1.2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#DC2626',
+    borderRadius: 10,
+    paddingVertical: 11,
+  },
+  inqModalConfirmTxt: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

@@ -1,474 +1,682 @@
 /**
  * AgentNotificationsScreen.jsx
  *
- * Agent-facing notification centre. Shows notifications from:
- *  • Builders  → hire requests, property assignments
- *  • Users     → property inquiries, messages
+ * Agent-facing notification centre (Phase 3 UI Redesign).
+ * Uses:
+ *  - utils/notificationDisplayUtils.js (Phase 2 shared logic)
+ *  - modules/agent/components/NotificationVisuals.jsx
+ *  - modules/agent/components/AgentNotificationCard.jsx
+ *  - modules/agent/components/AgentNotificationDetailView.jsx
  *
- * Two views rendered inside a single file:
- *  1. NotificationList   – filterable list with unread highlighting
- *  2. NotificationDetail – full detail card with contextual actions
- *
- * Theme: Forest green #1B5E3B + white — consistent with the rest of the app
- * Focus-safe: every reply TextInput uses the onBlur-commit pattern.
- * Fix: Removed black border on search focus, improved filter chip design.
+ * Preserves existing navigation, read/unread sync, hire-request Accept/Decline,
+ * inquiry chat, reply, and property detail navigation.
  */
 
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  StyleSheet,
+  TouchableOpacity,
+  FlatList,
+  ScrollView,
+  Modal,
+  ActivityIndicator,
+  RefreshControl,
+  Platform,
+  StatusBar,
+  BackHandler,
+  useWindowDimensions,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  ArrowLeft,
+  BellOff,
+  Search,
+  X,
+  CheckCheck,
+  MoreVertical,
+  RefreshCw,
+  AlertCircle,
+} from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl } from '../../utils/api';
 import { useNotifications } from '../../context/NotificationsContext';
 import {
-  View, Text, TextInput, StyleSheet, TouchableOpacity,
-  FlatList, ScrollView, Image, Modal, Alert,
-  ActivityIndicator, Platform, StatusBar, Dimensions,
-} from 'react-native';
-import {
-  ArrowLeft, Bell, BellOff, Search, X, CheckCheck,
-  ChevronRight, Building2, MapPin, Phone, Mail, Clock,
-  Home, MessageSquare, Briefcase, Send, AlertCircle,
-  CheckCircle2, XCircle, Eye, MoreVertical, CalendarDays,
-  BadgeCheck, TrendingUp, Filter,
-} from 'lucide-react-native';
-
-const { width: SW, height: SH } = Dimensions.get('window');
-
-/* ═══════════════════════════════════════════════════════════
-   DESIGN TOKENS
-═══════════════════════════════════════════════════════════ */
-const T = {
-  g900: '#0D3320', g800: '#1B5E3B', g700: '#1E7444', g600: '#25904F',
-  g500: '#2EAD5F', g400: '#5BC282', g200: '#C6E8D4', g100: '#E8F5ED', g50: '#F4FAF7',
-  n900: '#111827', n800: '#1F2937', n700: '#374151', n600: '#4B5563',
-  n500: '#6B7280', n400: '#9CA3AF', n300: '#D1D5DB', n200: '#E5E7EB',
-  n100: '#F3F4F6', white: '#FFFFFF',
-  amber: '#F59E0B', amberBg: '#FFFBEB', amberBdr: '#FCD34D',
-  red: '#EF4444', redBg: '#FEF2F2', redBdr: '#FECACA',
-  blue: '#3B82F6', blueBg: '#EFF6FF', blueBdr: '#BFDBFE',
-  purple: '#8B5CF6', purpleBg: '#F5F3FF', purpleBdr: '#DDD6FE',
-  shadow: 'rgba(27,94,59,0.12)',
-};
-
-/* ═══════════════════════════════════════════════════════════
-   MOCK DATA
-═══════════════════════════════════════════════════════════ */
-const NOTIFS_SEED = [
-  {
-    id: 'n1', type: 'hire_request', read: false,
-    createdAt: '2025-02-23T09:15:00Z', status: 'pending',
-    sender: { name: 'Ravi Constructions Pvt. Ltd.', role: 'Builder', avatar: 'https://i.pravatar.cc/150?img=57', email: 'ravi@raviconstructions.com', phone: '9876543210' },
-    summary: 'Wants to hire you as their exclusive agent',
-    message: 'We at Ravi Constructions are looking for an experienced residential agent to manage our upcoming project "Greenfield Villas" in Bandra West. Based on your profile and 7 years of experience, we believe you would be an excellent fit. We offer a competitive commission structure and a long-term partnership opportunity.',
-    property: { name: 'Greenfield Villas', location: 'Bandra West, Mumbai', type: 'Residential', units: 32, image: 'https://images.unsplash.com/photo-1580587771525-78b9dba3b914?w=600&q=80' },
-    offer: { commission: '2.5%', duration: '12 months', startDate: 'March 2025' },
-  },
-  {
-    id: 'n2', type: 'property_assignment', read: false,
-    createdAt: '2025-02-23T07:40:00Z', status: 'accepted',
-    sender: { name: 'Skyline Developers', role: 'Builder', avatar: 'https://i.pravatar.cc/150?img=14', email: 'info@skylinedev.com', phone: '9823001122' },
-    summary: 'You have been assigned to Skyline Commercial Hub',
-    message: 'You have been officially assigned as the lead agent for Skyline Commercial Hub, Powai. Your responsibilities include handling inquiries, scheduling site visits, and managing the closing process. Please coordinate with our sales team to get started immediately.',
-    property: { name: 'Skyline Commercial Hub', location: 'Powai, Mumbai', type: 'Commercial', units: 8, image: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=600&q=80' },
-    offer: null,
-  },
-  {
-    id: 'n3', type: 'user_inquiry', read: true,
-    createdAt: '2025-02-22T16:30:00Z', status: 'pending',
-    sender: { name: 'Ananya Krishnan', role: 'Buyer', avatar: 'https://i.pravatar.cc/150?img=47', email: 'ananya.k@gmail.com', phone: '9765001234' },
-    summary: 'Inquiry about 2 BHK unit availability and pricing',
-    message: 'Hi, I am interested in a 2 BHK unit at Emerald Heights. Could you please share the current pricing, floor availability, and payment plan options? We are a family of 3 and would prefer a unit above the 8th floor with a city view. Please let me know the earliest slot for a site visit this week.',
-    property: { name: 'Emerald Heights', location: 'Andheri East, Mumbai', type: 'Residential', units: 36, image: 'https://images.unsplash.com/photo-1600596542815-ffad4c1539a9?w=600&q=80' },
-    offer: null,
-  },
-  {
-    id: 'n4', type: 'hire_request', read: true,
-    createdAt: '2025-02-22T11:00:00Z', status: 'rejected',
-    sender: { name: 'HarborLand Realty', role: 'Builder', avatar: 'https://i.pravatar.cc/150?img=30', email: 'hr@harborland.in', phone: '9812009988' },
-    summary: 'Hire request for Harbor View Plaza project',
-    message: 'We would like to onboard you as our agent for Harbor View Plaza in Worli. This is a premium mixed-use project with 12 units. Your expertise in mixed-use properties makes you an ideal candidate. We are offering an attractive commission and flexible timelines.',
-    property: { name: 'Harbor View Plaza', location: 'Worli, Mumbai', type: 'Mixed Use', units: 12, image: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?w=600&q=80' },
-    offer: { commission: '2%', duration: '6 months', startDate: 'April 2025' },
-  },
-  {
-    id: 'n5', type: 'user_inquiry', read: false,
-    createdAt: '2025-02-21T14:20:00Z', status: 'pending',
-    sender: { name: 'Rohan Mehta', role: 'Buyer', avatar: 'https://i.pravatar.cc/150?img=68', email: 'rohan.mehta@outlook.com', phone: '9654123456' },
-    summary: 'Request for site visit at Palm Springs Villa this weekend',
-    message: 'Hello, I came across Palm Springs Villa on your listing and am very interested in the 3 BHK villa unit. Can we schedule a site visit this Saturday or Sunday? I would also like to know if the price is negotiable for early booking. Please call or message me at your earliest convenience.',
-    property: { name: 'Palm Springs Villa', location: 'Juhu, Mumbai', type: 'Residential', units: 6, image: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=600&q=80' },
-    offer: null,
-  },
-  {
-    id: 'n6', type: 'property_assignment', read: true,
-    createdAt: '2025-02-20T09:00:00Z', status: 'accepted',
-    sender: { name: 'Palm Developers Ltd.', role: 'Builder', avatar: 'https://i.pravatar.cc/150?img=22', email: 'ops@palmdev.com', phone: '9988776655' },
-    summary: 'Assigned to Palm Springs Villa as lead agent',
-    message: 'Congratulations! You have been selected as the lead agent for Palm Springs Villa, Juhu. This is an exclusive luxury project and we look forward to a successful partnership. Please check in with our sales coordinator Meera at meera@palmdev.com to get started.',
-    property: { name: 'Palm Springs Villa', location: 'Juhu, Mumbai', type: 'Residential', units: 6, image: 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?w=600&q=80' },
-    offer: null,
-  },
-];
-
-/* ═══════════════════════════════════════════════════════════
-   CONSTANTS
-═══════════════════════════════════════════════════════════ */
-const TYPE_META = {
-  hire_request: { label: 'Hire Request', icon: Briefcase, color: T.purple, bg: T.purpleBg, border: T.purpleBdr },
-  property_assignment: { label: 'Assignment', icon: Building2, color: T.g700, bg: T.g100, border: T.g200 },
-  user_inquiry: { label: 'Offer / Inquiry', icon: MessageSquare, color: T.blue, bg: T.blueBg, border: T.blueBdr },
-  hire_response: { label: 'Hire Response', icon: Briefcase, color: T.purple, bg: T.purpleBg, border: T.purpleBdr },
-  property_submission: { label: 'Submission', icon: Building2, color: T.g700, bg: T.g100, border: T.g200 },
-  property_approved: { label: 'Approved', icon: CheckCircle2, color: T.g700, bg: T.g100, border: T.g200 },
-  _default: { label: 'Notification', icon: MessageSquare, color: T.n500, bg: T.n100, border: T.n200 },
-};
-
-const STATUS_META = {
-  pending: { label: 'Pending', color: T.amber, bg: T.amberBg, icon: Clock },
-  accepted: { label: 'Accepted', color: T.g700, bg: T.g100, icon: CheckCircle2 },
-  rejected: { label: 'Rejected', color: T.red, bg: T.redBg, icon: XCircle },
-  approved: { label: 'Approved', color: T.g700, bg: T.g100, icon: CheckCircle2 },
-};
+  normalizeNotificationItem,
+  normalizeNotificationDetail,
+  matchesAgentNotificationFilter,
+} from '../../utils/notificationDisplayUtils';
+import { T } from './components/NotificationVisuals';
+import AgentNotificationCard from './components/AgentNotificationCard';
+import AgentNotificationDetailView from './components/AgentNotificationDetailView';
 
 const FILTERS = [
   { key: 'All', label: 'All' },
   { key: 'Unread', label: 'Unread' },
+  { key: 'Inquiries', label: 'Inquiries' },
   { key: 'Hire Requests', label: 'Hire Requests' },
   { key: 'Assignments', label: 'Assignments' },
-  { key: 'Inquiries', label: 'Inquiries' },
 ];
 
-/* ═══════════════════════════════════════════════════════════
-   DATE HELPERS
-═══════════════════════════════════════════════════════════ */
-const fmtRelative = (iso) => {
-  const diff = Math.floor((Date.now() - new Date(iso)) / 1000);
-  if (diff < 60) return 'Just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 172800) return 'Yesterday';
-  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-};
+export default function AgentNotificationsScreen({ navigation, onBack }) {
+  const { width } = useWindowDimensions();
+  const isTablet = width >= 768;
+  const hPad = isTablet ? 24 : 16;
 
-const fmtFull = (iso) => {
-  const d = new Date(iso);
-  return d.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-    + ' at ' + d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-};
+  const {
+    setUnreadCount,
+    markNotificationRead,
+    markAllNotificationsRead,
+    refreshUnreadCount,
+  } = useNotifications();
 
-const fmtOfferAmount = (val) => {
-  if (val === null || val === undefined || val === '') return null;
-  const num = Number(val);
-  if (!Number.isFinite(num) || num <= 0) return null;
-  return `₹${num.toLocaleString('en-IN')}`;
-};
+  const [notifs, setNotifs] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
 
-/* ═══════════════════════════════════════════════════════════
-   SHARED MINI-COMPONENTS
-═══════════════════════════════════════════════════════════ */
-const StatusPill = ({ status }) => {
-  const m = STATUS_META[status] || STATUS_META.pending;
-  const I = m.icon;
-  return (
-    <View style={[chip.statusWrap, { backgroundColor: m.bg }]}>
-      <I color={m.color} size={11} strokeWidth={2.5} />
-      <Text style={[chip.statusTxt, { color: m.color }]}>{m.label}</Text>
-    </View>
-  );
-};
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState('');
+  const detailReqSeqRef = useRef(0);
 
-const TypeBadge = ({ type }) => {
-  const m = TYPE_META[type] || TYPE_META._default;
-  const I = m.icon;
-  return (
-    <View style={[chip.typeWrap, { backgroundColor: m.bg, borderColor: m.border }]}>
-      <I color={m.color} size={10} strokeWidth={2.5} />
-      <Text style={[chip.typeTxt, { color: m.color }]}>{m.label}</Text>
-    </View>
-  );
-};
-
-const chip = StyleSheet.create({
-  statusWrap: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 20 },
-  statusTxt: { fontSize: 11, fontWeight: '700' },
-  typeWrap: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, borderWidth: 1 },
-  typeTxt: { fontSize: 10, fontWeight: '700', letterSpacing: 0.2 },
-});
-
-/* ═══════════════════════════════════════════════════════════
-   FOCUS-SAFE REPLY INPUT
-═══════════════════════════════════════════════════════════ */
-const ReplyInput = React.memo(({ onSend }) => {
-  const [val, setVal] = useState('');
-  const [sending, setSending] = useState(false);
-  const [focused, setFocused] = useState(false);
-
-  const handleSend = async () => {
-    if (!val.trim()) { Alert.alert('Empty Reply', 'Please type a message before sending.'); return; }
-    setSending(true);
-    await new Promise(r => setTimeout(r, 900));
-    setSending(false);
-    onSend?.(val.trim());
-    setVal('');
-  };
-
-  return (
-    <View style={ri.outer}>
-      <View style={[ri.wrap, focused && ri.wrapFocused]}>
-        <TextInput
-          style={ri.input}
-          placeholder="Type your reply to the user…"
-          placeholderTextColor={T.n400}
-          value={val}
-          onChangeText={setVal}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          multiline
-          numberOfLines={3}
-          textAlignVertical="top"
-          blurOnSubmit={false}
-          underlineColorAndroid="transparent"
-        />
-      </View>
-      <TouchableOpacity
-        style={[ri.sendBtn, sending && ri.sendDisabled]}
-        onPress={handleSend}
-        disabled={sending}
-        activeOpacity={0.85}
-      >
-        {sending
-          ? <ActivityIndicator color={T.white} size="small" />
-          : <><Send color={T.white} size={17} strokeWidth={2.5} /><Text style={ri.sendTxt}>Send Reply</Text></>
-        }
-      </TouchableOpacity>
-    </View>
-  );
-}, () => true);
-
-const ri = StyleSheet.create({
-  outer: { gap: 12 },
-  wrap: {
-    backgroundColor: T.g50,
-    borderWidth: 1.5,
-    borderColor: T.n200,
-    borderRadius: 14,
-    padding: 14,
-    minHeight: 90,
-  },
-  wrapFocused: {
-    borderColor: T.g600,
-    backgroundColor: T.white,
-  },
-  input: {
-    fontSize: 14,
-    color: T.n900,
-    minHeight: 65,
-    // Remove default outline/highlight on all platforms
-    outlineWidth: 0,
-  },
-  sendBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: T.g800, borderRadius: 14, paddingVertical: 14, elevation: 3, shadowColor: T.shadow, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 1, shadowRadius: 6 },
-  sendDisabled: { opacity: 0.55 },
-  sendTxt: { color: T.white, fontSize: 15, fontWeight: '700' },
-});
-
-/* ═══════════════════════════════════════════════════════════
-   NOTIFICATION LIST
-═══════════════════════════════════════════════════════════ */
-function NotificationList({ notifs, onOpen, onMarkAllRead, onBack }) {
   const [filter, setFilter] = useState('All');
   const [search, setSearch] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
-  const unreadCount = useMemo(() => notifs.filter(n => !n.read).length, [notifs]);
+  // Android hardware back: ONLY intercepts when Detail view is open.
+  // When List view is active, no listener is attached so App.jsx handles back globally.
+  useEffect(() => {
+    if (!selected) return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      detailReqSeqRef.current += 1;
+      setSelected(null);
+      setDetailLoading(false);
+      setDetailError('');
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selected]);
+
+  const fetchNotifications = useCallback(
+    async ({ silent = false } = {}) => {
+      try {
+        if (!silent) {
+          setLoading(true);
+          setError('');
+        }
+        const token = await AsyncStorage.getItem('authToken');
+        if (!token) {
+          setError('Please log in again to view your notifications.');
+          setNotifs([]);
+          return;
+        }
+        const resp = await fetch(`${API_BASE_URL}/notifications`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.success) {
+          throw new Error(data.message || 'Unable to load notifications');
+        }
+        const mapped = (Array.isArray(data.notifications) ? data.notifications : [])
+          .map((n) => normalizeNotificationItem(n, { resolveImageUrl: getImageUrl }))
+          .filter(Boolean);
+        setNotifs(mapped);
+        setError('');
+        const computedUnread =
+          typeof data.unreadCount === 'number'
+            ? data.unreadCount
+            : mapped.filter((x) => !x.read).length;
+        setUnreadCount(computedUnread);
+      } catch (err) {
+        console.error('fetchNotifications error:', err);
+        setError(err.message || 'Failed to load notifications. Please try again.');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [setUnreadCount]
+  );
+
+  useEffect(() => {
+    fetchNotifications();
+  }, [fetchNotifications]);
+
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    fetchNotifications({ silent: true });
+  }, [fetchNotifications]);
+
+  const enrichNotification = useCallback(async (baseNotif) => {
+    const seq = ++detailReqSeqRef.current;
+    setDetailLoading(true);
+    setDetailError('');
+    try {
+      const token = await AsyncStorage.getItem('authToken');
+      if (!token) {
+        if (seq === detailReqSeqRef.current) {
+          setDetailError('Authentication required to load full details.');
+        }
+        return;
+      }
+
+      let rawDetail = null;
+      if (
+        (baseNotif.type === 'hire_request' || baseNotif.type === 'hire_response') &&
+        baseNotif.relatedEntityId
+      ) {
+        const resp = await fetch(
+          `${API_BASE_URL}/agent/hire-requests/${baseNotif.relatedEntityId}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.success && data.request) {
+          const r = data.request;
+          rawDetail = {
+            status: r.status,
+            requestStatus: r.status,
+            workflowStatus: r.status,
+            hasWorkflowStatus: Boolean(r.status),
+            initiatedBy: r.initiated_by,
+            decidedAt: r.decided_at || null,
+            builder: r,
+            sender: {
+              ...(baseNotif.sender || {}),
+              id: r.builder_id || baseNotif.sender?.id,
+              name: r.builder_name || baseNotif.sender?.name,
+              email: r.builder_email || '',
+              phone: r.builder_phone || '',
+              role: 'Builder',
+              avatar: r.builder_avatar || baseNotif.sender?.avatar || null,
+            },
+          };
+        } else {
+          // Fallback to /notifications/:id/detail if hire-requests lookup fails
+          const fallbackResp = await fetch(
+            `${API_BASE_URL}/notifications/${baseNotif.id}/detail`,
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          const fallbackData = await fallbackResp.json().catch(() => ({}));
+          if (!fallbackResp.ok || !fallbackData.success) {
+            throw new Error(fallbackData.message || 'Unable to load details');
+          }
+          rawDetail = fallbackData.detail;
+        }
+      } else {
+        const resp = await fetch(
+          `${API_BASE_URL}/notifications/${baseNotif.id}/detail`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.success) {
+          throw new Error(data.message || 'Unable to load details');
+        }
+        rawDetail = data.detail;
+      }
+
+      if (seq !== detailReqSeqRef.current) return;
+
+      if (rawDetail) {
+        const enriched = normalizeNotificationDetail(baseNotif, rawDetail, {
+          resolveImageUrl: getImageUrl,
+        });
+        setSelected(enriched);
+        setNotifs((prev) =>
+          prev.map((n) => (n.id === enriched.id ? enriched : n))
+        );
+      }
+    } catch (err) {
+      if (seq === detailReqSeqRef.current) {
+        console.error('Failed to fetch notification details:', err);
+        setDetailError(err.message || 'Unable to refresh notification details.');
+      }
+    } finally {
+      if (seq === detailReqSeqRef.current) {
+        setDetailLoading(false);
+      }
+    }
+  }, []);
+
+  const openDetail = useCallback(
+    (notif) => {
+      if (!notif.read) {
+        markNotificationRead(notif.id, { wasUnread: true });
+      }
+      const optimistic = { ...notif, read: true, isRead: true };
+      setNotifs((prev) => prev.map((n) => (n.id === notif.id ? optimistic : n)));
+      // Open detail immediately with existing summary data while loading latest details
+      setSelected(optimistic);
+      enrichNotification(optimistic);
+    },
+    [markNotificationRead, enrichNotification]
+  );
+
+  const closeDetail = useCallback(() => {
+    detailReqSeqRef.current += 1;
+    setSelected(null);
+    setDetailLoading(false);
+    setDetailError('');
+  }, []);
+
+  const retryDetail = useCallback(() => {
+    if (selected) enrichNotification(selected);
+  }, [selected, enrichNotification]);
+
+  const markAllRead = useCallback(async () => {
+    setNotifs((prev) => prev.map((n) => ({ ...n, read: true, isRead: true })));
+    await markAllNotificationsRead();
+  }, [markAllNotificationsRead]);
+
+  const handleAction = useCallback(
+    (id, newStatus) => {
+      setNotifs((prev) =>
+        prev.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                status: newStatus,
+                workflowStatus: newStatus,
+                requestStatus: newStatus,
+                hasWorkflowStatus: Boolean(newStatus),
+                read: true,
+                isRead: true,
+              }
+            : n
+        )
+      );
+      setSelected((prev) =>
+        prev && prev.id === id
+          ? {
+              ...prev,
+              status: newStatus,
+              workflowStatus: newStatus,
+              requestStatus: newStatus,
+              hasWorkflowStatus: Boolean(newStatus),
+            }
+          : prev
+      );
+      refreshUnreadCount();
+    },
+    [refreshUnreadCount]
+  );
+
+  const handleInquiryDecision = useCallback(
+    (id, { status: newStatus, chatId, rejectionReason } = {}) => {
+      setNotifs((prev) =>
+        prev.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                status: newStatus,
+                workflowStatus: newStatus,
+                inquiryStatus: newStatus,
+                hasWorkflowStatus: Boolean(newStatus),
+                chatId: chatId ?? n.chatId,
+                rejectionReason:
+                  rejectionReason !== undefined ? rejectionReason : n.rejectionReason,
+                read: true,
+                isRead: true,
+              }
+            : n
+        )
+      );
+      setSelected((prev) =>
+        prev && prev.id === id
+          ? {
+              ...prev,
+              status: newStatus,
+              workflowStatus: newStatus,
+              inquiryStatus: newStatus,
+              hasWorkflowStatus: Boolean(newStatus),
+              chatId: chatId ?? prev.chatId,
+              rejectionReason:
+                rejectionReason !== undefined ? rejectionReason : prev.rejectionReason,
+              read: true,
+              isRead: true,
+            }
+          : prev
+      );
+      refreshUnreadCount();
+    },
+    [refreshUnreadCount]
+  );
+
+  const unreadCount = useMemo(
+    () => notifs.filter((n) => !n.read).length,
+    [notifs]
+  );
+
+  const filterCounts = useMemo(() => {
+    const counts = {};
+    for (const f of FILTERS) {
+      if (f.key === 'All') counts[f.key] = notifs.length;
+      else counts[f.key] = notifs.filter((n) => matchesAgentNotificationFilter(n, f.key)).length;
+    }
+    return counts;
+  }, [notifs]);
 
   const filtered = useMemo(() => {
-    let list = notifs;
-    if (filter === 'Unread') list = list.filter(n => !n.read);
-    else if (filter === 'Hire Requests') list = list.filter(n => n.type === 'hire_request');
-    else if (filter === 'Assignments') list = list.filter(n => n.type === 'property_assignment');
-    else if (filter === 'Inquiries') list = list.filter(n => n.type === 'user_inquiry');
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      list = list.filter(n =>
-        n.sender.name.toLowerCase().includes(q) ||
-        n.summary.toLowerCase().includes(q) ||
-        (n.property?.name.toLowerCase().includes(q))
+    let list = notifs.filter((n) => matchesAgentNotificationFilter(n, filter));
+    const q = search.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (n) =>
+          (n.sender?.name || '').toLowerCase().includes(q) ||
+          (n.title || '').toLowerCase().includes(q) ||
+          (n.summary || '').toLowerCase().includes(q) ||
+          (n.property?.name || '').toLowerCase().includes(q) ||
+          (n.property?.location || '').toLowerCase().includes(q)
       );
     }
     return list;
   }, [notifs, filter, search]);
 
-  const renderItem = ({ item }) => {
-    const meta = TYPE_META[item.type] || TYPE_META._default;
-    const TIcon = meta.icon;
+  if (selected) {
     return (
-      <TouchableOpacity
-        style={[nl.card, !item.read && nl.cardUnread]}
-        onPress={() => onOpen(item)}
-        activeOpacity={0.85}
-      >
-        {!item.read && <View style={nl.stripe} />}
-        <View style={nl.inner}>
-          {/* Avatar + type icon */}
-          <View style={nl.avatarWrap}>
-            {item.sender?.avatar ? (
-              <Image source={{ uri: item.sender.avatar }} style={nl.avatar} />
-            ) : (
-              <View style={[nl.avatar, { backgroundColor: T.g600, justifyContent: 'center', alignItems: 'center' }]}>
-                <Text style={{ color: T.white, fontSize: 18, fontWeight: '800' }}>
-                  {(item.sender?.name || '?').charAt(0).toUpperCase()}
-                </Text>
-              </View>
-            )}
-            <View style={[nl.typeIcon, { backgroundColor: meta.bg, borderColor: meta.border }]}>
-              <TIcon color={meta.color} size={11} strokeWidth={2.5} />
-            </View>
-          </View>
-          {/* Content */}
-          <View style={nl.body}>
-            <View style={nl.topRow}>
-              <Text style={nl.senderName} numberOfLines={1}>{item.sender.name}</Text>
-              <Text style={nl.time}>{fmtRelative(item.createdAt)}</Text>
-            </View>
-            <View style={nl.badgeRow}>
-              <TypeBadge type={item.type} />
-              <Text style={nl.roleLabel}>{item.sender.role}</Text>
-            </View>
-            <Text style={[nl.summary, !item.read && nl.summaryBold]} numberOfLines={2}>
-              {item.summary}
-            </Text>
-            {(item.property || (item.type === 'user_inquiry' && fmtOfferAmount(item.offerAmount))) && (
-              <View style={nl.propHint}>
-                <Home color={T.g600} size={11} strokeWidth={2} />
-                <Text style={nl.propHintTxt} numberOfLines={1}>
-                  {[
-                    item.property?.name,
-                    item.type === 'user_inquiry' ? fmtOfferAmount(item.offerAmount ?? item.property?.price) : null,
-                  ].filter(Boolean).join(' • ')}
-                </Text>
-              </View>
-            )}
-            <View style={nl.bottomRow}>
-              <StatusPill status={item.status} />
-              {!item.read && <View style={nl.dot} />}
-            </View>
-          </View>
-        </View>
-      </TouchableOpacity>
+      <AgentNotificationDetailView
+        notif={selected}
+        detailLoading={detailLoading}
+        detailError={detailError}
+        onRetryDetail={retryDetail}
+        onBack={closeDetail}
+        onAction={handleAction}
+        onInquiryDecision={handleInquiryDecision}
+        navigation={navigation}
+      />
     );
-  };
+  }
+
+  const hasActiveSearch = search.trim().length > 0;
+  const hasActiveFilter = filter !== 'All';
+  const emptyTitle = hasActiveSearch
+    ? 'No matching notifications'
+    : filter === 'Unread'
+      ? 'All caught up!'
+      : hasActiveFilter
+        ? `No ${filter.toLowerCase()}`
+        : 'No notifications yet';
+  const emptySubtitle = hasActiveSearch
+    ? `No results found for "${search.trim()}".`
+    : filter === 'Unread'
+      ? 'You have read all of your notifications.'
+      : hasActiveFilter
+        ? 'Try switching to All to see other notifications.'
+        : 'Inquiries, assignments, and builder updates will appear here.';
 
   return (
-    <View style={ss.root}>
+    <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor={T.g800} />
 
       {/* Header */}
-      <View style={ss.header}>
-        <TouchableOpacity style={ss.iconBtn} onPress={onBack} activeOpacity={0.7}>
-          <ArrowLeft color={T.white} size={22} strokeWidth={2.5} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={ss.headerTitle}>Notifications</Text>
-          <Text style={ss.headerSub}>{unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}</Text>
-        </View>
-        <TouchableOpacity style={ss.iconBtn} onPress={() => setMenuOpen(true)} activeOpacity={0.7}>
-          <MoreVertical color={T.white} size={22} strokeWidth={2} />
-        </TouchableOpacity>
-        {unreadCount > 0 && (
-          <View style={ss.headerBadge}>
-            <Text style={ss.headerBadgeTxt}>{unreadCount}</Text>
-          </View>
-        )}
-      </View>
-
-      {/* Search + Filters grouped together */}
-      <View style={ss.searchFilterBlock}>
-        {/* Search */}
-        <View style={[ss.searchBox, searchFocused && ss.searchBoxFocused]}>
-          <Search color={searchFocused ? T.g600 : T.n400} size={16} strokeWidth={2} />
-          <TextInput
-            style={ss.searchInput}
-            placeholder="Search notifications…"
-            placeholderTextColor={T.n400}
-            value={search}
-            onChangeText={setSearch}
-            onFocus={() => setSearchFocused(true)}
-            onBlur={() => setSearchFocused(false)}
-            underlineColorAndroid="transparent"
-          />
-          {search.length > 0 && (
-            <TouchableOpacity
-              onPress={() => setSearch('')}
-              style={ss.searchClear}
-              activeOpacity={0.7}
-            >
-              <X color={T.n400} size={14} strokeWidth={2.5} />
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Filter chips — directly below search */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={ss.chipsContainer}
+      <View style={[styles.header, { paddingHorizontal: hPad }]}>
+        <TouchableOpacity
+          style={styles.headerBtn}
+          onPress={() => navigation?.goBack?.() || onBack?.()}
+          activeOpacity={0.7}
         >
-          {FILTERS.map(f => {
-            const isActive = filter === f.key;
-            const isUnread = f.key === 'Unread';
-            return (
-              <TouchableOpacity
-                key={f.key}
-                style={[ss.chip, isActive && ss.chipActive]}
-                onPress={() => setFilter(f.key)}
-                activeOpacity={0.75}
-              >
-                <Text style={[ss.chipTxt, isActive && ss.chipTxtActive]}>{f.label}</Text>
-                {isUnread && unreadCount > 0 && (
-                  <View style={[ss.chipCountBadge, isActive && ss.chipCountBadgeActive]}>
-                    <Text style={[ss.chipCountTxt, isActive && ss.chipCountTxtActive]}>
-                      {unreadCount}
-                    </Text>
-                  </View>
-                )}
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
+          <ArrowLeft color={T.white} size={21} strokeWidth={2.5} />
+        </TouchableOpacity>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={styles.titleRow}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              Notifications
+            </Text>
+            {unreadCount > 0 && (
+              <View style={styles.unreadPill}>
+                <Text style={styles.unreadPillTxt}>
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </Text>
+              </View>
+            )}
+          </View>
+          <Text style={styles.headerSub} numberOfLines={1}>
+            {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
+          </Text>
+        </View>
+        <TouchableOpacity
+          style={styles.headerBtn}
+          onPress={handleRefresh}
+          activeOpacity={0.7}
+        >
+          <RefreshCw color={T.white} size={18} strokeWidth={2.2} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.headerBtn}
+          onPress={() => setMenuOpen(true)}
+          activeOpacity={0.7}
+        >
+          <MoreVertical color={T.white} size={20} strokeWidth={2.2} />
+        </TouchableOpacity>
       </View>
 
-      {/* List */}
-      <FlatList
-        data={filtered}
-        keyExtractor={i => i.id}
-        renderItem={renderItem}
-        contentContainerStyle={nl.list}
-        showsVerticalScrollIndicator={false}
-        ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
-        ListEmptyComponent={
-          <View style={ss.empty}>
-            <BellOff color={T.n300} size={56} strokeWidth={1.5} />
-            <Text style={ss.emptyTitle}>No notifications</Text>
-            <Text style={ss.emptySubtitle}>
-              {search ? 'No results match your search' : "You're all caught up!"}
-            </Text>
+      {/* Search + Filters */}
+      <View style={[styles.toolbar, { paddingHorizontal: hPad }]}>
+        <View style={styles.toolbarInner}>
+          <View
+            style={[
+              styles.searchBox,
+              searchFocused && styles.searchBoxFocused,
+            ]}
+          >
+            <Search
+              color={searchFocused ? T.g700 : T.n400}
+              size={16}
+              strokeWidth={2.2}
+            />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search sender, property, or message…"
+              placeholderTextColor={T.n400}
+              value={search}
+              onChangeText={setSearch}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
+              underlineColorAndroid="transparent"
+              returnKeyType="search"
+            />
+            {hasActiveSearch && (
+              <TouchableOpacity
+                onPress={() => setSearch('')}
+                style={styles.searchClear}
+                activeOpacity={0.7}
+              >
+                <X color={T.n600} size={13} strokeWidth={2.5} />
+              </TouchableOpacity>
+            )}
           </View>
-        }
-      />
 
-      {/* Options menu */}
-      <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
-        <TouchableOpacity style={mn.backdrop} activeOpacity={1} onPress={() => setMenuOpen(false)}>
-          <View style={mn.menu}>
-            <TouchableOpacity style={mn.item} activeOpacity={0.8}
-              onPress={() => { onMarkAllRead(); setMenuOpen(false); }}>
-              <CheckCheck color={T.g700} size={18} strokeWidth={2} />
-              <Text style={mn.itemTxt}>Mark all as read</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsRow}
+          >
+            {FILTERS.map((f) => {
+              const isActive = filter === f.key;
+              const count = f.key === 'All' ? 0 : filterCounts[f.key] || 0;
+              return (
+                <TouchableOpacity
+                  key={f.key}
+                  style={[styles.chip, isActive && styles.chipActive]}
+                  onPress={() => setFilter(f.key)}
+                  activeOpacity={0.78}
+                >
+                  <Text
+                    style={[
+                      styles.chipTxt,
+                      isActive && styles.chipTxtActive,
+                    ]}
+                  >
+                    {f.label}
+                  </Text>
+                  {count > 0 && (
+                    <View
+                      style={[
+                        styles.chipBadge,
+                        isActive && styles.chipBadgeActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.chipBadgeTxt,
+                          isActive && styles.chipBadgeTxtActive,
+                        ]}
+                      >
+                        {count > 99 ? '99+' : count}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+
+      {/* Inline error banner when refresh fails with cached items */}
+      {!!error && notifs.length > 0 && (
+        <View style={[styles.inlineErrorWrap, { paddingHorizontal: hPad }]}>
+          <View style={styles.inlineError}>
+            <AlertCircle color={T.red} size={15} strokeWidth={2.2} />
+            <Text style={styles.inlineErrorTxt} numberOfLines={2}>
+              {error}
+            </Text>
+            <TouchableOpacity onPress={handleRefresh}>
+              <Text style={styles.inlineRetryTxt}>Retry</Text>
             </TouchableOpacity>
-            <View style={mn.div} />
-            <TouchableOpacity style={mn.item} activeOpacity={0.8} onPress={() => setMenuOpen(false)}>
-              <Filter color={T.n600} size={18} strokeWidth={2} />
-              <Text style={mn.itemTxt}>Notification settings</Text>
+          </View>
+        </View>
+      )}
+
+      {/* States: Initial Loading / Initial Error / List */}
+      {loading && !refreshing ? (
+        <View style={styles.centerState}>
+          <ActivityIndicator size="large" color={T.g800} />
+          <Text style={styles.stateTitle}>Loading notifications…</Text>
+        </View>
+      ) : error && notifs.length === 0 ? (
+        <View style={styles.centerState}>
+          <View style={styles.errorIconWrap}>
+            <AlertCircle color={T.red} size={34} strokeWidth={1.9} />
+          </View>
+          <Text style={styles.emptyTitle}>Could not load notifications</Text>
+          <Text style={styles.emptySubtitle}>{error}</Text>
+          <TouchableOpacity
+            style={styles.retryBtn}
+            onPress={() => fetchNotifications()}
+            activeOpacity={0.85}
+          >
+            <RefreshCw color={T.white} size={15} strokeWidth={2.4} />
+            <Text style={styles.retryBtnTxt}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <FlatList
+          data={filtered}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <AgentNotificationCard
+              item={item}
+              onPress={openDetail}
+              isTablet={isTablet}
+            />
+          )}
+          contentContainerStyle={[
+            styles.listContent,
+            {
+              paddingHorizontal: hPad,
+              maxWidth: 760,
+              alignSelf: 'center',
+              width: '100%',
+            },
+          ]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={handleRefresh}
+              colors={[T.g700]}
+              tintColor={T.g700}
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.centerState}>
+              <View style={styles.emptyIconWrap}>
+                <BellOff color={T.g500} size={34} strokeWidth={1.7} />
+              </View>
+              <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+              <Text style={styles.emptySubtitle}>{emptySubtitle}</Text>
+              {(hasActiveSearch || hasActiveFilter) && (
+                <TouchableOpacity
+                  style={styles.resetBtn}
+                  onPress={() => {
+                    setSearch('');
+                    setFilter('All');
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.resetBtnTxt}>Show all notifications</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          }
+        />
+      )}
+
+      {/* Overflow Menu (only working actions) */}
+      <Modal
+        visible={menuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuOpen(false)}
+      >
+        <TouchableOpacity
+          style={styles.menuBackdrop}
+          activeOpacity={1}
+          onPress={() => setMenuOpen(false)}
+        >
+          <View style={[styles.menuBox, { right: hPad }]}>
+            <TouchableOpacity
+              style={[
+                styles.menuItem,
+                unreadCount === 0 && styles.menuItemDisabled,
+              ]}
+              disabled={unreadCount === 0}
+              activeOpacity={0.8}
+              onPress={() => {
+                setMenuOpen(false);
+                markAllRead();
+              }}
+            >
+              <CheckCheck
+                color={unreadCount > 0 ? T.g700 : T.n400}
+                size={18}
+                strokeWidth={2.2}
+              />
+              <Text
+                style={[
+                  styles.menuTxt,
+                  unreadCount === 0 && { color: T.n400 },
+                ]}
+              >
+                Mark all as read
+              </Text>
+            </TouchableOpacity>
+            <View style={styles.menuDiv} />
+            <TouchableOpacity
+              style={styles.menuItem}
+              activeOpacity={0.8}
+              onPress={() => {
+                setMenuOpen(false);
+                handleRefresh();
+              }}
+            >
+              <RefreshCw color={T.n700} size={17} strokeWidth={2.2} />
+              <Text style={styles.menuTxt}>Refresh notifications</Text>
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
@@ -477,856 +685,288 @@ function NotificationList({ notifs, onOpen, onMarkAllRead, onBack }) {
   );
 }
 
-const nl = StyleSheet.create({
-  list: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 36 },
-  card: {
-    backgroundColor: T.white,
-    borderRadius: 18,
-    overflow: 'hidden',
-    elevation: 2,
-    shadowColor: T.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 1,
-    shadowRadius: 6,
-  },
-  cardUnread: { backgroundColor: '#FAFFFD', elevation: 4 },
-  stripe: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, backgroundColor: T.g600 },
-  inner: { flexDirection: 'row', padding: 16, gap: 13 },
-  avatarWrap: { position: 'relative' },
-  avatar: { width: 50, height: 50, borderRadius: 25, borderWidth: 2, borderColor: T.n200 },
-  typeIcon: {
-    position: 'absolute', bottom: -3, right: -4,
-    width: 22, height: 22, borderRadius: 11,
-    justifyContent: 'center', alignItems: 'center',
-    borderWidth: 1.5, borderColor: T.white,
-  },
-  body: { flex: 1 },
-  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 5 },
-  senderName: { fontSize: 14, fontWeight: '800', color: T.n900, flex: 1, letterSpacing: -0.2 },
-  time: { fontSize: 11, color: T.n400, marginLeft: 6 },
-  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
-  roleLabel: { fontSize: 11, color: T.n500, fontWeight: '500' },
-  summary: { fontSize: 13, color: T.n600, lineHeight: 18, marginBottom: 8 },
-  summaryBold: { color: T.n800, fontWeight: '600' },
-  propHint: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 8 },
-  propHintTxt: { fontSize: 11, color: T.g700, fontWeight: '600' },
-  bottomRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: T.g600 },
-});
-
-/* ═══════════════════════════════════════════════════════════
-   NOTIFICATION DETAIL
-═══════════════════════════════════════════════════════════ */
-function NotificationDetail({ notif, onBack, onAction, navigation }) {
-  const [localStatus, setLocalStatus] = useState(notif.status);
-  const [actioning, setActioning] = useState(null);  // 'accept' | 'reject'
-
-  const formattedOffer = fmtOfferAmount(notif.offerAmount ?? notif.property?.price);
-
-  const openOfferChat = useCallback(() => {
-    const chatId = notif.chatId;
-    const inquiryId = notif.inquiryId || (notif.type === 'user_inquiry' ? notif.relatedEntityId : null);
-    if (!chatId && !inquiryId) {
-      Alert.alert('Chat Unavailable', 'No active chat session was found for this offer.');
-      return;
-    }
-    navigation?.navigate('chat', { chatId, inquiryId });
-  }, [navigation, notif.chatId, notif.inquiryId, notif.relatedEntityId, notif.type]);
-
-  const meta = TYPE_META[notif.type] || TYPE_META._default;
-  const TIcon = meta.icon;
-  const smeta = STATUS_META[localStatus] || STATUS_META.pending;
-  const SIcon = smeta.icon;
-
-  const handleRespond = async (action) => {
-    if (localStatus !== 'pending') return;
-    setActioning(action);
-    try {
-      const token = await AsyncStorage.getItem('authToken');
-      const requestId = notif.relatedEntityId;
-      if (requestId && token) {
-        const endpoint = action === 'accept'
-          ? `${API_BASE_URL}/agent/hire-requests/${requestId}/accept`
-          : `${API_BASE_URL}/agent/hire-requests/${requestId}/reject`;
-        const resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        });
-        const data = await resp.json();
-        if (!resp.ok) throw new Error(data.message || 'Request failed');
-      }
-      const next = action === 'accept' ? 'accepted' : 'rejected';
-      setLocalStatus(next);
-      onAction(notif.id, next);
-      Alert.alert(
-        action === 'accept' ? '✓ Accepted' : 'Declined',
-        action === 'accept'
-          ? `You accepted the request from ${notif.sender.name}.`
-          : `You declined the request from ${notif.sender.name}.`,
-        [{ text: 'OK' }]
-      );
-    } catch (err) {
-      console.error('handleRespond error:', err);
-      Alert.alert('Error', err.message || 'Failed to process request');
-    } finally {
-      setActioning(null);
-    }
-  };
-
-  const handleReply = useCallback(async (text) => {
-    const trimmed = (text || '').trim();
-    if (!trimmed) return;
-    if (!notif.chatId) {
-      if (notif.inquiryId || notif.relatedEntityId) {
-        openOfferChat();
-      } else {
-        Alert.alert('Error', 'Chat session not found for this offer.');
-      }
-      return;
-    }
-    try {
-      const token = await AsyncStorage.getItem('authToken');
-      if (!token) {
-        Alert.alert('Error', 'Please log in again to reply.');
-        return;
-      }
-      const resp = await fetch(`${API_BASE_URL}/chats/${notif.chatId}`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ message: trimmed }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.message || 'Failed to send reply');
-      Alert.alert(
-        'Reply Sent',
-        `Your message was sent to ${notif.sender.name}.`,
-        [
-          { text: 'Open Chat', onPress: openOfferChat },
-          { text: 'OK', style: 'cancel' },
-        ]
-      );
-    } catch (err) {
-      console.error('handleReply error:', err);
-      Alert.alert('Error', err.message || 'Failed to send reply');
-    }
-  }, [notif.chatId, notif.inquiryId, notif.relatedEntityId, notif.sender.name, openOfferChat]);
-
-  return (
-    <View style={ss.root}>
-      <StatusBar barStyle="light-content" backgroundColor={T.g800} />
-
-      {/* Header */}
-      <View style={ss.header}>
-        <TouchableOpacity style={ss.iconBtn} onPress={onBack} activeOpacity={0.7}>
-          <ArrowLeft color={T.white} size={22} strokeWidth={2.5} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={ss.headerTitle}>Notification Detail</Text>
-          <Text style={ss.headerSub}>{meta.label}</Text>
-        </View>
-        <View style={[dv.hStatus, { backgroundColor: smeta.bg }]}>
-          <SIcon color={smeta.color} size={13} strokeWidth={2.5} />
-          <Text style={[dv.hStatusTxt, { color: smeta.color }]}>{smeta.label}</Text>
-        </View>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={dv.scroll}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* ── Sender ── */}
-        <Text style={dv.secLabel}>FROM</Text>
-        <View style={dv.senderCard}>
-          {notif.sender.avatar && notif.sender.avatar.startsWith('http') ? (
-            <Image source={{ uri: notif.sender.avatar }} style={dv.senderAvatar} />
-          ) : (
-            <View style={[dv.senderAvatar, { backgroundColor: T.g600, justifyContent: 'center', alignItems: 'center' }]}>
-              <Text style={{ color: T.white, fontSize: 24, fontWeight: '800' }}>
-                {(notif.sender.name || '?').charAt(0).toUpperCase()}
-              </Text>
-            </View>
-          )}
-          <View style={{ flex: 1 }}>
-            <Text style={dv.senderName}>{notif.sender.name}</Text>
-            <View style={[dv.roleChip, { backgroundColor: meta.bg, borderColor: meta.border }]}>
-              <TIcon color={meta.color} size={11} strokeWidth={2.5} />
-              <Text style={[dv.roleChipTxt, { color: meta.color }]}>{notif.sender.role}</Text>
-            </View>
-            {notif.builder?.company_name && (
-              <View style={[dv.contactLine, { marginBottom: 8 }]}>
-                <Building2 color={T.g700} size={14} strokeWidth={2} />
-                <Text style={[dv.contactTxt, { fontWeight: '700', color: T.g800 }]}>{notif.builder.company_name}</Text>
-              </View>
-            )}
-            {!!notif.sender.phone && (
-              <View style={dv.contactLine}>
-                <Phone color={T.n500} size={13} strokeWidth={2} />
-                <Text style={dv.contactTxt}>{notif.sender.phone}</Text>
-              </View>
-            )}
-            {!!notif.sender.email && (
-              <View style={dv.contactLine}>
-                <Mail color={T.n500} size={13} strokeWidth={2} />
-                <Text style={dv.contactTxt}>{notif.sender.email}</Text>
-              </View>
-            )}
-          </View>
-        </View>
-
-        {/* ── Builder Activity/Company Info ── */}
-        {notif.builder && (
-          <>
-            <Text style={dv.secLabel}>BUILDER PROFILE & ACTIVITY</Text>
-            <View style={[dv.msgCard, { borderLeftColor: T.purple, marginBottom: 20 }]}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-                <View style={{ backgroundColor: T.purpleBg, padding: 8, borderRadius: 10 }}>
-                  <TrendingUp color={T.purple} size={18} strokeWidth={2} />
-                </View>
-                <View>
-                  <Text style={{ fontSize: 11, color: T.n500, fontWeight: '600' }}>Engagement Level</Text>
-                  <Text style={{ fontSize: 15, fontWeight: '800', color: T.n900 }}>{notif.builder.total_properties} Properties Uploaded</Text>
-                </View>
-              </View>
-
-              {notif.builder.company_city && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 10 }}>
-                  <MapPin color={T.n500} size={14} strokeWidth={2} />
-                  <Text style={{ fontSize: 13, color: T.n600, fontWeight: '600' }}>Based in {notif.builder.company_city}</Text>
-                </View>
-              )}
-
-              {notif.builder.company_description && (
-                <Text style={{ fontSize: 13, color: T.n500, fontStyle: 'italic', lineHeight: 18 }}>
-                  "{notif.builder.company_description}"
-                </Text>
-              )}
-            </View>
-          </>
-        )}
-
-        {/* ── Timestamp + Status ── */}
-        <View style={dv.metaBar}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-            <CalendarDays color={T.n500} size={14} strokeWidth={2} />
-            <Text style={dv.metaBarTxt}>{fmtFull(notif.createdAt)}</Text>
-          </View>
-          <StatusPill status={localStatus} />
-        </View>
-
-        {/* ── Message ── */}
-        <Text style={dv.secLabel}>MESSAGE</Text>
-        <View style={dv.msgCard}>
-          <Text style={dv.msgTxt}>{notif.message}</Text>
-        </View>
-
-        {/* ── Property ── */}
-        {notif.property && (
-          <>
-            <Text style={[dv.secLabel, { marginTop: 20 }]}>RELATED PROPERTY</Text>
-            <View style={dv.propCard}>
-              <Image
-                source={{ uri: getImageUrl(notif.property.image) || notif.property.image || 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800' }}
-                style={dv.propImg}
-                resizeMode="cover"
-              />
-              <View style={dv.propImgOverlay} />
-              <View style={dv.propTypeBadge}>
-                <Text style={dv.propTypeTxt}>{notif.property.type || 'Residential'}</Text>
-              </View>
-              <View style={dv.propBody}>
-                <Text style={dv.propName}>{notif.property.name}</Text>
-                {!!notif.property.location && (
-                  <View style={dv.propRow}>
-                    <MapPin color={T.n500} size={12} strokeWidth={2} />
-                    <Text style={dv.propLoc}>{notif.property.location}</Text>
-                  </View>
-                )}
-                <View style={[dv.propStatRow, { gap: 8, flexWrap: 'wrap' }]}>
-                  {fmtOfferAmount(notif.property.price) && (
-                    <View style={dv.propStat}>
-                      <TrendingUp color={T.g600} size={12} strokeWidth={2} />
-                      <Text style={dv.propStatTxt}>{fmtOfferAmount(notif.property.price)}</Text>
-                    </View>
-                  )}
-                  {notif.property.units > 0 && (
-                    <View style={dv.propStat}>
-                      <Home color={T.g600} size={12} strokeWidth={2} />
-                      <Text style={dv.propStatTxt}>{notif.property.units} Units</Text>
-                    </View>
-                  )}
-                </View>
-              </View>
-            </View>
-          </>
-        )}
-
-        {/* ── Offer Details ── */}
-        {notif.offer && (
-          <>
-            <Text style={[dv.secLabel, { marginTop: 20 }]}>OFFER DETAILS</Text>
-            <View style={dv.offerCard}>
-              {[
-                { label: 'Commission', value: notif.offer.commission, Icon: TrendingUp },
-                { label: 'Duration', value: notif.offer.duration, Icon: CalendarDays },
-                { label: 'Start Date', value: notif.offer.startDate, Icon: BadgeCheck },
-              ].map(({ label, value, Icon: OI }) => (
-                <View key={label} style={dv.offerRow}>
-                  <View style={dv.offerIconBox}><OI color={T.g700} size={16} strokeWidth={2} /></View>
-                  <View>
-                    <Text style={dv.offerLabel}>{label}</Text>
-                    <Text style={dv.offerValue}>{value}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
-        {/* ── Accept / Reject ── */}
-        {(notif.type === 'hire_request' || notif.type === 'property_assignment') && (
-          <>
-            <Text style={[dv.secLabel, { marginTop: 20 }]}>RESPOND</Text>
-            {localStatus === 'pending' ? (
-              <View style={dv.actionRow}>
-                <TouchableOpacity
-                  style={[dv.declineBtn, !!actioning && dv.btnOff]}
-                  onPress={() => handleRespond('reject')}
-                  disabled={!!actioning}
-                  activeOpacity={0.85}
-                >
-                  {actioning === 'reject'
-                    ? <ActivityIndicator color={T.red} size="small" />
-                    : <><XCircle color={T.red} size={18} strokeWidth={2.5} /><Text style={dv.declineTxt}>Decline</Text></>
-                  }
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[dv.acceptBtn, !!actioning && dv.btnOff]}
-                  onPress={() => handleRespond('accept')}
-                  disabled={!!actioning}
-                  activeOpacity={0.85}
-                >
-                  {actioning === 'accept'
-                    ? <ActivityIndicator color={T.white} size="small" />
-                    : <><CheckCircle2 color={T.white} size={18} strokeWidth={2.5} /><Text style={dv.acceptTxt}>Accept</Text></>
-                  }
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View style={[dv.resolvedBanner, {
-                backgroundColor: localStatus === 'accepted' ? T.g100 : T.redBg,
-                borderColor: localStatus === 'accepted' ? T.g200 : T.redBdr,
-              }]}>
-                {localStatus === 'accepted'
-                  ? <CheckCircle2 color={T.g700} size={18} strokeWidth={2.5} />
-                  : <XCircle color={T.red} size={18} strokeWidth={2.5} />
-                }
-                <Text style={[dv.resolvedTxt, { color: localStatus === 'accepted' ? T.g800 : T.red }]}>
-                  {localStatus === 'accepted'
-                    ? 'You accepted this request. The builder has been notified.'
-                    : 'You declined this request. The builder has been notified.'}
-                </Text>
-              </View>
-            )}
-          </>
-        )}
-
-        {/* ── Buyer Offer Summary ── */}
-        {notif.type === 'user_inquiry' && (
-          <>
-            <Text style={[dv.secLabel, { marginTop: 20 }]}>OFFER SUMMARY</Text>
-            <View style={dv.offerCard}>
-              {[
-                { label: 'Offer Amount', value: formattedOffer || 'Not specified', Icon: TrendingUp },
-                { label: 'Property', value: notif.property?.name || 'Property Inquiry', Icon: Home },
-                { label: 'Buyer', value: notif.sender?.name || 'Buyer', Icon: BadgeCheck },
-                { label: 'Offer Submitted', value: fmtFull(notif.createdAt), Icon: CalendarDays },
-              ].map(({ label, value, Icon: OI }) => (
-                <View key={label} style={dv.offerRow}>
-                  <View style={dv.offerIconBox}><OI color={T.g700} size={16} strokeWidth={2} /></View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={dv.offerLabel}>{label}</Text>
-                    <Text style={dv.offerValue}>{value}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
-        {/* ── Reply & Chat (Inquiry / Offer) ── */}
-        {notif.type === 'user_inquiry' && (
-          <>
-            {(notif.chatId || notif.inquiryId || notif.relatedEntityId) && (
-              <TouchableOpacity
-                style={[dv.acceptBtn, { marginTop: 18 }]}
-                onPress={openOfferChat}
-                activeOpacity={0.85}
-              >
-                <MessageSquare color={T.white} size={17} strokeWidth={2.5} />
-                <Text style={dv.acceptTxt}>Open Offer Chat</Text>
-              </TouchableOpacity>
-            )}
-            <Text style={[dv.secLabel, { marginTop: 20 }]}>REPLY TO OFFER</Text>
-            <ReplyInput onSend={handleReply} />
-          </>
-        )}
-
-        {/* ── View Property CTA ── */}
-        {notif.property && (
-          <TouchableOpacity
-            style={dv.viewPropBtn}
-            onPress={() => {
-              if (navigation) {
-                navigation.navigate('propertyDetail', {
-                  property: notif._fullProperty || {
-                    id: notif.property.id,
-                    title: notif.property.name,
-                    price: notif.property.price,
-                    city: notif.property.city,
-                    address: notif.property.location,
-                    listing_type: notif.property.type,
-                    images: notif.property.image ? [notif.property.image] : [],
-                  },
-                });
-              } else {
-                Alert.alert('Property Details', notif.property.name);
-              }
-            }}
-            activeOpacity={0.85}
-          >
-            <Eye color={T.g800} size={17} strokeWidth={2.5} />
-            <Text style={dv.viewPropTxt}>View Full Property Details</Text>
-            <ChevronRight color={T.g800} size={17} strokeWidth={2.5} />
-          </TouchableOpacity>
-        )}
-
-        <View style={{ height: 36 }} />
-      </ScrollView>
-    </View>
-  );
-}
-
-const dv = StyleSheet.create({
-  scroll: { paddingHorizontal: 16, paddingTop: 18, paddingBottom: 24 },
-  hStatus: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 20 },
-  hStatusTxt: { fontSize: 12, fontWeight: '700' },
-  secLabel: { fontSize: 10, fontWeight: '800', color: T.n400, letterSpacing: 1.2, marginBottom: 10 },
-
-  // Sender card
-  senderCard: { flexDirection: 'row', gap: 14, backgroundColor: T.white, borderRadius: 16, padding: 16, borderWidth: 1.5, borderColor: T.n200, elevation: 2, shadowColor: T.shadow, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 1, shadowRadius: 4, marginBottom: 14 },
-  senderAvatar: { width: 60, height: 60, borderRadius: 30, borderWidth: 2.5, borderColor: T.g400 },
-  senderName: { fontSize: 16, fontWeight: '800', color: T.n900, letterSpacing: -0.3, marginBottom: 6 },
-  roleChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, borderWidth: 1, alignSelf: 'flex-start', marginBottom: 8 },
-  roleChipTxt: { fontSize: 11, fontWeight: '700' },
-  contactLine: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 4 },
-  contactTxt: { fontSize: 13, color: T.n600 },
-
-  // Meta bar
-  metaBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: T.white, borderRadius: 12, padding: 12, borderWidth: 1, borderColor: T.n200, marginBottom: 20 },
-  metaBarTxt: { fontSize: 12, color: T.n600, flex: 1 },
-
-  // Message
-  msgCard: { backgroundColor: T.white, borderRadius: 16, padding: 18, borderWidth: 1.5, borderColor: T.n200, borderLeftWidth: 4, borderLeftColor: T.g600, marginBottom: 4 },
-  msgTxt: { fontSize: 14, color: T.n700, lineHeight: 22 },
-
-  // Property
-  propCard: { borderRadius: 18, overflow: 'hidden', elevation: 3, shadowColor: T.shadow, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 1, shadowRadius: 8 },
-  propImg: { width: '100%', height: 155 },
-  propImgOverlay: { position: 'absolute', top: 0, left: 0, right: 0, height: 155, backgroundColor: 'rgba(0,0,0,0.1)' },
-  propTypeBadge: { position: 'absolute', top: 12, left: 12, backgroundColor: 'rgba(27,94,59,0.85)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
-  propTypeTxt: { color: T.white, fontSize: 11, fontWeight: '700' },
-  propBody: { backgroundColor: T.white, padding: 14 },
-  propName: { fontSize: 16, fontWeight: '800', color: T.n900, marginBottom: 4 },
-  propRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 8 },
-  propLoc: { fontSize: 12, color: T.n500 },
-  propStatRow: { flexDirection: 'row' },
-  propStat: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: T.g100, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },
-  propStatTxt: { fontSize: 12, fontWeight: '600', color: T.g700 },
-
-  // Offer
-  offerCard: { backgroundColor: T.white, borderRadius: 16, padding: 16, borderWidth: 1.5, borderColor: T.g200, gap: 14 },
-  offerRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  offerIconBox: { width: 38, height: 38, borderRadius: 10, backgroundColor: T.g100, justifyContent: 'center', alignItems: 'center' },
-  offerLabel: { fontSize: 11, color: T.n500, fontWeight: '500', marginBottom: 2 },
-  offerValue: { fontSize: 15, fontWeight: '800', color: T.n900 },
-
-  // Actions
-  actionRow: { flexDirection: 'row', gap: 12 },
-  declineBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: T.redBg, borderWidth: 2, borderColor: T.redBdr, borderRadius: 14, paddingVertical: 14 },
-  declineTxt: { color: T.red, fontSize: 15, fontWeight: '700' },
-  acceptBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: T.g800, borderRadius: 14, paddingVertical: 14, elevation: 4, shadowColor: T.shadow, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 1, shadowRadius: 6 },
-  acceptTxt: { color: T.white, fontSize: 15, fontWeight: '700' },
-  btnOff: { opacity: 0.55 },
-  resolvedBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 14, borderRadius: 14, borderWidth: 1.5 },
-  resolvedTxt: { flex: 1, fontSize: 13, fontWeight: '600', lineHeight: 18 },
-
-  // View property CTA
-  viewPropBtn: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: T.g100, borderWidth: 2, borderColor: T.g200, borderRadius: 14, padding: 16, marginTop: 20 },
-  viewPropTxt: { flex: 1, fontSize: 14, fontWeight: '700', color: T.g800 },
-});
-
-/* ═══════════════════════════════════════════════════════════
-   SHARED STYLES
-═══════════════════════════════════════════════════════════ */
-const ss = StyleSheet.create({
+const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: T.g50 },
-
-  // Header
   header: {
     backgroundColor: T.g800,
-    paddingTop: Platform.OS === 'ios' ? 58 : 28,
-    paddingBottom: 22,
-    paddingHorizontal: 20,
+    paddingTop: Platform.OS === 'ios' ? 54 : 26,
+    paddingBottom: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 10,
   },
-  iconBtn: {
-    width: 40, height: 40, borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    justifyContent: 'center', alignItems: 'center',
+  headerBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  headerTitle: { fontSize: 20, fontWeight: '800', color: T.white, letterSpacing: -0.4 },
-  headerSub: { fontSize: 12, color: 'rgba(255,255,255,0.65)', marginTop: 2 },
-  headerBadge: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 56 : 26,
-    right: 10,
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: T.white,
+    letterSpacing: -0.4,
+  },
+  unreadPill: {
     backgroundColor: T.red,
-    width: 18, height: 18, borderRadius: 9,
-    justifyContent: 'center', alignItems: 'center',
-    borderWidth: 2, borderColor: T.g800,
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    minWidth: 22,
+    alignItems: 'center',
   },
-  headerBadgeTxt: { fontSize: 9, fontWeight: '900', color: T.white },
-
-  // Search + Filter block
-  searchFilterBlock: {
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 4,
+  unreadPillTxt: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: T.white,
+  },
+  headerSub: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.75)',
+    marginTop: 1,
+  },
+  toolbar: {
+    backgroundColor: T.white,
+    paddingTop: 12,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: T.n200,
+  },
+  toolbarInner: {
+    maxWidth: 760,
+    width: '100%',
+    alignSelf: 'center',
     gap: 10,
   },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: T.white,
+    backgroundColor: T.n100,
     borderWidth: 1.5,
     borderColor: T.n200,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    height: 48,
-    // Prevent any outline on web/android
-    elevation: 0,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 44,
   },
   searchBoxFocused: {
-    borderColor: T.g600,
     backgroundColor: T.white,
-    elevation: 2,
-    shadowColor: T.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 1,
-    shadowRadius: 6,
+    borderColor: T.g600,
   },
   searchInput: {
     flex: 1,
     fontSize: 14,
     color: T.n900,
     height: '100%',
-    // Prevent black outline on Android & web
     outlineWidth: 0,
     outlineStyle: 'none',
   },
   searchClear: {
-    width: 24, height: 24, borderRadius: 12,
-    backgroundColor: T.n100,
-    justifyContent: 'center', alignItems: 'center',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: T.n200,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-
-  // Filter chips — cleaner pill design
-  chipsContainer: {
-    paddingVertical: 2,
+  chipsRow: {
     gap: 8,
+    paddingVertical: 2,
     alignItems: 'center',
   },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 24,
-    backgroundColor: T.white,
-    borderWidth: 1.5,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 20,
+    backgroundColor: T.n100,
+    borderWidth: 1,
     borderColor: T.n200,
-    // subtle shadow on inactive chips
-    elevation: 1,
-    shadowColor: 'rgba(0,0,0,0.06)',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 1,
-    shadowRadius: 3,
   },
   chipActive: {
     backgroundColor: T.g800,
     borderColor: T.g800,
-    elevation: 3,
-    shadowColor: T.shadow,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 1,
-    shadowRadius: 6,
   },
-  chipTxt: { fontSize: 13, fontWeight: '600', color: T.n600 },
-  chipTxtActive: { color: T.white, fontWeight: '700' },
-
-  // Count badge on Unread chip
-  chipCountBadge: {
-    minWidth: 20, height: 20, borderRadius: 10,
+  chipTxt: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: T.n700,
+  },
+  chipTxtActive: {
+    color: T.white,
+    fontWeight: '700',
+  },
+  chipBadge: {
+    minWidth: 19,
+    height: 19,
+    borderRadius: 10,
     backgroundColor: T.g100,
     paddingHorizontal: 5,
-    justifyContent: 'center', alignItems: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  chipCountBadgeActive: { backgroundColor: 'rgba(255,255,255,0.22)' },
-  chipCountTxt: { fontSize: 11, fontWeight: '800', color: T.g700 },
-  chipCountTxtActive: { color: T.white },
-
-  // Empty state
-  empty: { alignItems: 'center', paddingTop: 80, gap: 12 },
-  emptyTitle: { fontSize: 17, fontWeight: '800', color: T.n600 },
-  emptySubtitle: { fontSize: 14, color: T.n400, textAlign: 'center' },
-});
-
-/* ═══════════════════════════════════════════════════════════
-   MENU STYLES
-═══════════════════════════════════════════════════════════ */
-const mn = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.18)' },
-  menu: {
+  chipBadgeActive: {
+    backgroundColor: 'rgba(255,255,255,0.22)',
+  },
+  chipBadgeTxt: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: T.g700,
+  },
+  chipBadgeTxtActive: {
+    color: T.white,
+  },
+  inlineErrorWrap: {
+    paddingTop: 10,
+    maxWidth: 760,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  inlineError: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: T.redBg,
+    borderWidth: 1,
+    borderColor: T.redBdr,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  inlineErrorTxt: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: T.red,
+  },
+  inlineRetryTxt: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: T.red,
+  },
+  listContent: {
+    paddingTop: 12,
+    paddingBottom: 36,
+    flexGrow: 1,
+  },
+  centerState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 28,
+    paddingVertical: 64,
+    gap: 10,
+  },
+  stateTitle: {
+    fontSize: 14,
+    color: T.n500,
+    fontWeight: '600',
+    marginTop: 4,
+  },
+  emptyIconWrap: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: T.g100,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  errorIconWrap: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: T.redBg,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: T.n800,
+    textAlign: 'center',
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    color: T.n500,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  retryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: T.g800,
+    borderRadius: 11,
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    marginTop: 8,
+  },
+  retryBtnTxt: {
+    color: T.white,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  resetBtn: {
+    backgroundColor: T.g100,
+    borderWidth: 1,
+    borderColor: T.g200,
+    borderRadius: 11,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    marginTop: 6,
+  },
+  resetBtnTxt: {
+    color: T.g800,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.18)',
+  },
+  menuBox: {
     position: 'absolute',
-    top: Platform.OS === 'ios' ? 102 : 72,
-    right: 16,
+    top: Platform.OS === 'ios' ? 98 : 68,
     backgroundColor: T.white,
-    borderRadius: 16,
-    elevation: 10,
-    shadowColor: 'rgba(0,0,0,0.2)',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 1,
-    shadowRadius: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: T.n200,
     minWidth: 210,
+    shadowColor: 'rgba(0,0,0,0.18)',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 1,
+    shadowRadius: 14,
+    elevation: 10,
+    overflow: 'hidden',
   },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingVertical: 14 },
-  itemTxt: { fontSize: 14, fontWeight: '600', color: T.n700 },
-  div: { height: 1, backgroundColor: T.n200 },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+  },
+  menuItemDisabled: {
+    opacity: 0.55,
+  },
+  menuTxt: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: T.n800,
+  },
+  menuDiv: {
+    height: 1,
+    backgroundColor: T.n100,
+  },
 });
-
-/* ═══════════════════════════════════════════════════════════
-   ROOT EXPORT – wires list ↔ detail navigation
-═══════════════════════════════════════════════════════════ */
-export default function AgentNotificationsScreen({ navigation, onBack }) {
-  const { setUnreadCount, markNotificationRead, markAllNotificationsRead, refreshUnreadCount } = useNotifications();
-  const [notifs, setNotifs] = useState([]);
-  const [selected, setSelected] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  // Fetch real notifications from backend
-  const fetchNotifications = useCallback(async () => {
-    try {
-      const token = await AsyncStorage.getItem('authToken');
-      if (!token) { setLoading(false); return; }
-      const resp = await fetch(`${API_BASE_URL}/notifications`, {
-        headers: { 'Authorization': `Bearer ${token}` },
-      });
-      const data = await resp.json();
-      if (data.success && data.notifications) {
-        const mapped = data.notifications.map((n) => ({
-          id: String(n.id),
-          type: n.type || 'hire_request',
-          read: n.isRead,
-          createdAt: n.createdAt,
-          status: n.requestStatus || n.inquiryStatus || 'pending',
-          initiatedBy: n.initiatedBy || null,
-          relatedEntityId: n.relatedEntityId,
-          inquiryId: n.relatedEntityType === 'inquiry' ? n.relatedEntityId : null,
-          chatId: n.chatId || null,
-          offerAmount: n.offerAmount ?? n.property?.price ?? null,
-          sender: n.sender ? {
-            id: n.sender.id,
-            name: n.sender.name || 'Buyer',
-            role: n.sender.role || 'Buyer',
-            avatar: n.sender.avatar ? getImageUrl(n.sender.avatar) : null,
-            email: n.sender.email || '',
-            phone: n.sender.phone || '',
-          } : {
-            name: n.title || (n.type === 'user_inquiry' ? 'Buyer' : 'Builder'),
-            role: n.type === 'user_inquiry' ? 'Buyer' : 'Builder',
-            avatar: null,
-            email: '',
-            phone: '',
-          },
-          summary: n.body || n.title || '',
-          message: n.inquiryMessage || n.body || '',
-          property: n.property ? {
-            id: n.property.id,
-            name: n.property.title,
-            location: [n.property.address, n.property.city].filter(Boolean).join(', '),
-            type: n.property.type || 'Residential',
-            price: n.property.price,
-            city: n.property.city,
-            image: n.property.image ? getImageUrl(n.property.image) : null,
-          } : null,
-          offer: null,
-        }));
-        setNotifs(mapped);
-        const computedUnread =
-          typeof data.unreadCount === 'number'
-            ? data.unreadCount
-            : mapped.filter((x) => !x.read).length;
-        setUnreadCount(computedUnread);
-      }
-    } catch (err) {
-      console.error('fetchNotifications error:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [setUnreadCount]);
-
-  useEffect(() => { fetchNotifications(); }, [fetchNotifications]);
-
-  const openDetail = useCallback(async (notif) => {
-    if (!notif.read) {
-      markNotificationRead(notif.id, { wasUnread: true });
-    }
-    setNotifs(p => p.map(n => n.id === notif.id ? { ...n, read: true } : n));
-
-    let enriched = { ...notif, read: true };
-    if ((notif.type === 'hire_request' || notif.type === 'hire_response') && notif.relatedEntityId) {
-      try {
-        const token = await AsyncStorage.getItem('authToken');
-        if (token) {
-          const resp = await fetch(`${API_BASE_URL}/agent/hire-requests/${notif.relatedEntityId}`, {
-            headers: { 'Authorization': `Bearer ${token}` },
-          });
-          const data = await resp.json();
-          if (data.success && data.request) {
-            const r = data.request;
-            enriched = {
-              ...enriched,
-              status: r.status || enriched.status,
-              builder: r,
-              sender: {
-                ...enriched.sender,
-                name: r.builder_name || enriched.sender.name,
-                email: r.builder_email || '',
-                phone: r.builder_phone || '',
-                avatar: r.builder_avatar ? getImageUrl(r.builder_avatar) : enriched.sender.avatar,
-              },
-            };
-          }
-        }
-      } catch (err) {
-        console.error('Failed to fetch hire request details:', err);
-      }
-    } else if (notif.type === 'user_inquiry') {
-      try {
-        const token = await AsyncStorage.getItem('authToken');
-        if (token) {
-          const resp = await fetch(`${API_BASE_URL}/notifications/${notif.id}/detail`, {
-            headers: { 'Authorization': `Bearer ${token}` },
-          });
-          const data = await resp.json();
-          if (data.success && data.detail) {
-            const d = data.detail;
-            const rawPropImg = d.property?.image;
-            const propImgUrl = rawPropImg ? getImageUrl(rawPropImg) : null;
-            enriched = {
-              ...enriched,
-              status: d.status || enriched.status,
-              message: d.initialMessage || enriched.message,
-              chatId: d.chatId || enriched.chatId || null,
-              inquiryId: d.inquiryId || notif.relatedEntityId,
-              offerAmount: d.offerAmount ?? d.property?.price ?? enriched.offerAmount,
-              sender: d.sender ? {
-                ...enriched.sender,
-                id: d.sender.id,
-                name: d.sender.name || enriched.sender?.name,
-                role: 'Buyer',
-                avatar: d.sender.avatar ? getImageUrl(d.sender.avatar) : null,
-                email: d.sender.email || '',
-                phone: d.sender.phone || '',
-              } : enriched.sender,
-              property: d.property ? {
-                id: d.property.id,
-                name: d.property.title,
-                location: [d.property.address, d.property.city].filter(Boolean).join(', '),
-                type: d.property.type || 'Residential',
-                price: d.property.price,
-                city: d.property.city,
-                image: propImgUrl || 'https://images.unsplash.com/photo-1560518883-ce09059eeffa?w=800',
-              } : enriched.property,
-              _fullProperty: d.property ? {
-                id: d.property.id,
-                title: d.property.title,
-                price: d.property.price,
-                city: d.property.city,
-                address: d.property.address,
-                state: d.property.state,
-                bedrooms: d.property.bedrooms,
-                bathrooms: d.property.bathrooms,
-                area_sqft: d.property.area_sqft,
-                description: d.property.description,
-                status: d.property.status,
-                listing_type: d.property.type,
-                images: propImgUrl ? [propImgUrl] : [],
-              } : null,
-            };
-          }
-        }
-      } catch (err) {
-        console.error('Failed to fetch user inquiry details:', err);
-      }
-    }
-    setSelected(enriched);
-  }, [markNotificationRead]);
-
-  const markAllRead = useCallback(async () => {
-    setNotifs(p => p.map(n => ({ ...n, read: true })));
-    await markAllNotificationsRead();
-  }, [markAllNotificationsRead]);
-
-  const handleAction = useCallback((id, newStatus) => {
-    setNotifs(p => p.map(n => n.id === id ? { ...n, status: newStatus, read: true } : n));
-    refreshUnreadCount();
-  }, [refreshUnreadCount]);
-
-  if (loading) {
-    return (
-      <View style={[ss.root, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color={T.g800} />
-        <Text style={{ marginTop: 12, color: T.n500 }}>Loading notifications…</Text>
-      </View>
-    );
-  }
-
-  if (selected) {
-    return (
-      <NotificationDetail
-        notif={selected}
-        onBack={() => setSelected(null)}
-        onAction={handleAction}
-        navigation={navigation}
-      />
-    );
-  }
-
-  return (
-    <NotificationList
-      notifs={notifs}
-      onOpen={openDetail}
-      onMarkAllRead={markAllRead}
-      onBack={() => navigation?.goBack?.() || onBack?.()}
-    />
-  );
-}

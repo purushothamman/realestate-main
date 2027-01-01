@@ -359,11 +359,14 @@ exports.acceptInquiry = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Inquiry is not pending' });
         }
 
-        // Update inquiry status
-        await pool.query(
-            'UPDATE inquiries SET status = "accepted", updated_at = NOW() WHERE id = ?',
-            [inquiryId]
+        // Update inquiry status atomically (prevents concurrent double-accept/reject races)
+        const [updateResult] = await pool.query(
+            'UPDATE inquiries SET status = "accepted", updated_at = NOW() WHERE id = ? AND builder_id = ? AND status = "pending"',
+            [inquiryId, builderId]
         );
+        if (updateResult.affectedRows === 0) {
+            return res.status(400).json({ success: false, message: 'Inquiry is not pending' });
+        }
 
         // Mark corresponding unread inquiry notification as read
         try {
@@ -420,11 +423,14 @@ exports.rejectInquiry = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Inquiry is not pending' });
         }
 
-        // Update inquiry status
-        await pool.query(
-            'UPDATE inquiries SET status = "rejected", rejection_reason = ?, updated_at = NOW() WHERE id = ?',
-            [rejection_reason, inquiryId]
+        // Update inquiry status atomically (prevents concurrent double-accept/reject races)
+        const [updateResult] = await pool.query(
+            'UPDATE inquiries SET status = "rejected", rejection_reason = ?, updated_at = NOW() WHERE id = ? AND builder_id = ? AND status = "pending"',
+            [rejection_reason ?? null, inquiryId, builderId]
         );
+        if (updateResult.affectedRows === 0) {
+            return res.status(400).json({ success: false, message: 'Inquiry is not pending' });
+        }
 
         // Mark corresponding unread inquiry notification as read
         try {

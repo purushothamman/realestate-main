@@ -135,6 +135,7 @@ exports.getMessages = async (req, res) => {
                 i.status AS inquiry_status,
                 i.builder_id,
                 i.initial_message AS inquiry_initial_message,
+                i.rejection_reason AS inquiry_rejection_reason,
                 other_u.id AS other_user_id,
                 other_u.name AS other_user_name,
                 other_u.role AS other_user_role,
