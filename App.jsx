@@ -32,6 +32,7 @@ import AddPropertiesAgent from './modules/property/screens/AddPropertiesAgent';
 import AgentDashboard from './modules/agent/AgentDashboardScreen';
 import BuildersDirectoryScreen from './modules/agent/BuildersDirectoryScreen';
 import AgentsDirectoryScreen from './modules/builder/screens/AgentsDirectoryScreen';
+import BuilderAgentListingsScreen from './modules/builder/screens/BuilderAgentListingsScreen';
 import MyListingsScreen from './modules/property/screens/MyListingsScreen';
 import PropertyEditScreen from './modules/property/screens/PropertyEditScreen';
 import OwnerProfileScreen from './modules/property/screens/OwnerProfileScreen';
@@ -78,6 +79,7 @@ export default function App() {
   const [scheduleViewingData, setScheduleViewingData] = useState(null);
   const [virtualTourData, setVirtualTourData] = useState(null);
   const [ownerProfileData, setOwnerProfileData] = useState(null);
+  const [builderAgentListingsData, setBuilderAgentListingsData] = useState(null);
 
   // 🔹 Navigation handler (Stack based)
   const navigateTo = useCallback((screen, params = {}) => {
@@ -168,6 +170,13 @@ export default function App() {
       });
     }
 
+    if (normalizedScreen === 'builderAgentListings') {
+      setBuilderAgentListingsData({
+        agent: params.agent || null,
+        initialStatus: params.initialStatus || 'all',
+      });
+    }
+
     if (normalizedScreen === 'ScheduleViewingScreen') {
       setScheduleViewingData({
         propertyId: params.propertyId,
@@ -240,6 +249,7 @@ export default function App() {
       setScheduleViewingData(null);
       setVirtualTourData(null);
       setOwnerProfileData(null);
+      setBuilderAgentListingsData(null);
       setSearchFilters(INITIAL_SEARCH_FILTERS);
       setPendingSearchTrack(null);
     } catch (e) {
@@ -392,6 +402,7 @@ export default function App() {
         'assignAgent',
         'buildersDirectory',
         'agentsDirectory',
+        'builderAgentListings',
         'PropertyEditScreen',
       ];
 
@@ -785,6 +796,17 @@ export default function App() {
           />
         );
 
+      case 'builderAgentListings':
+        return (
+          <BuilderAgentListingsScreen
+            navigation={navigation}
+            onBack={goBack}
+            agent={builderAgentListingsData?.agent}
+            initialStatus={builderAgentListingsData?.initialStatus || 'all'}
+            onPropertyClick={(property) => navigateTo('propertyDetail', { property })}
+          />
+        );
+
       case 'agentInquiries':
         return (
           <AgentInquiriesScreen
@@ -1009,6 +1031,7 @@ export default function App() {
     'assignAgent',
     'buildersDirectory',
     'agentsDirectory',
+    'builderAgentListings',
     'PropertyEditScreen',
     'ownerProfile',
     'myPreferences',

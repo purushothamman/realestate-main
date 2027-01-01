@@ -33,15 +33,17 @@ import {
   View, Text, TextInput, StyleSheet, TouchableOpacity,
   FlatList, Modal, Image, Alert, ActivityIndicator,
   Platform, StatusBar, useWindowDimensions,
-  Animated, Easing, ScrollView,
+  Animated, Easing, ScrollView, RefreshControl,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ArrowLeft, UserPlus, Building2, Users, Search,
   MapPin, Star, X, AlertCircle, CheckCircle2,
-  Trash2, Check, Layers, Zap, Home, RefreshCw,
+  Trash2, Check, Layers, Zap, Home, RefreshCw, ChevronRight,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE, DEFAULT_PROFILE_IMAGE } from '../../../utils/api';
+import BuilderAgentProfileSheet from '../components/BuilderAgentProfileSheet';
+import { normalizeAgentPerformanceMetrics } from '../utils/agentPerformanceUtils';
 
 /* ─────────────────────────────────────────────────────────
    BREAKPOINT SYSTEM
@@ -300,6 +302,19 @@ const SearchBar = ({ value, onChange, placeholder, style, height: h = 44, fontSi
           <View style={SB.clear}><X color={P.z500} size={11} strokeWidth={2.5} /></View>
         </TouchableOpacity>
       )}
+      <BuilderAgentProfileSheet
+        visible={!!selectedAgent}
+        agent={selectedAgent}
+        onClose={() => setSelectedAgent(null)}
+        onViewListings={(normalizedAgent) => {
+          setSelectedAgent(null);
+          navigation?.navigate?.('builderAgentListings', { agent: normalizedAgent });
+        }}
+        onAgentRemoved={() => {
+          setSelectedAgent(null);
+          loadData({ silent: true });
+        }}
+      />
     </View>
   );
 };
@@ -453,6 +468,19 @@ const FilterBar = React.memo(({ active, onSelect, properties, hp, showLabel, pil
           fontSize={fontSize}
         />
       ))}
+      <BuilderAgentProfileSheet
+        visible={!!selectedAgent}
+        agent={selectedAgent}
+        onClose={() => setSelectedAgent(null)}
+        onViewListings={(normalizedAgent) => {
+          setSelectedAgent(null);
+          navigation?.navigate?.('builderAgentListings', { agent: normalizedAgent });
+        }}
+        onAgentRemoved={() => {
+          setSelectedAgent(null);
+          loadData({ silent: true });
+        }}
+      />
     </View>
   );
 });
@@ -529,7 +557,11 @@ export default function AssignAgentScreen({ navigation, onBack }) {
   const [agentSearch, setAgentSearch] = useState('');
   const [banner, setBanner] = useState('');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [agentTeamFilter, setAgentTeamFilter] = useState('active');
+  const [selectedAgent, setSelectedAgent] = useState(null);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerProp, setPickerProp] = useState(null);
@@ -579,22 +611,41 @@ export default function AssignAgentScreen({ navigation, onBack }) {
     return data;
   }, [getAuthToken]);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async ({ silent = false } = {}) => {
     try {
-      setLoading(true);
+      if (!silent) {
+        setLoading(true);
+        setLoadError('');
+      }
       const [pRes, aRes, asRes] = await Promise.all([
         apiRequest('/builder/assign-agent/properties'),
-        apiRequest('/builder/assign-agent/agents'),
+        apiRequest('/builder/assign-agent/agents?relationshipStatus=all'),
         apiRequest('/builder/assign-agent/assignments'),
       ]);
+      const nextAgents = aRes.agents || [];
       setProperties((pRes.properties || []).map(p => ({ ...p, id: String(p.id) })));
-      setAgents(aRes.agents || []);
+      setAgents(nextAgents);
       setAssignments(asRes.assignments || {});
-    } catch (e) { Alert.alert('Error', e.message || 'Failed to load data'); }
-    finally { setLoading(false); }
+      setSelectedAgent(prev =>
+        prev ? nextAgents.find(a => String(a.id) === String(prev.id)) || prev : null
+      );
+      setLoadError('');
+    } catch (e) {
+      const msg = e.message || 'Failed to load data';
+      setLoadError(msg);
+      if (!silent) Alert.alert('Error', msg);
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, [apiRequest]);
 
   useEffect(() => { loadData(); }, [loadData]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadData({ silent: true });
+    setRefreshing(false);
+  }, [loadData]);
 
   // Fetch available agents — used both on open and on retry
   const fetchAvailableAgents = useCallback(async () => {
@@ -631,17 +682,28 @@ export default function AssignAgentScreen({ navigation, onBack }) {
     return list;
   }, [properties, propFilter, propSearch]);
 
+  const activeAgents = useMemo(
+    () => agents.filter(a => (a.relationshipStatus || 'active') === 'active'),
+    [agents]
+  );
+
+  const formerAgents = useMemo(
+    () => agents.filter(a => a.relationshipStatus === 'former'),
+    [agents]
+  );
+
   const filteredAgents = useMemo(() => {
+    const source = agentTeamFilter === 'former' ? formerAgents : activeAgents;
     const q = agentSearch.trim().toLowerCase();
-    if (!q) return agents;
-    return agents.filter(a => (a.name || '').toLowerCase().includes(q) || (a.spec || '').toLowerCase().includes(q) || (a.city || '').toLowerCase().includes(q));
-  }, [agents, agentSearch]);
+    if (!q) return source;
+    return source.filter(a => (a.name || '').toLowerCase().includes(q) || (a.spec || '').toLowerCase().includes(q) || (a.city || '').toLowerCase().includes(q));
+  }, [activeAgents, formerAgents, agentTeamFilter, agentSearch]);
 
   const pickerAgents = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
-    if (!q) return agents;
-    return agents.filter(a => (a.name || '').toLowerCase().includes(q) || (a.spec || '').toLowerCase().includes(q));
-  }, [agents, pickerSearch]);
+    if (!q) return activeAgents;
+    return activeAgents.filter(a => (a.name || '').toLowerCase().includes(q) || (a.spec || '').toLowerCase().includes(q));
+  }, [activeAgents, pickerSearch]);
 
   const filteredAvailable = useMemo(() => {
     const q = hireSearch.trim().toLowerCase();
@@ -690,9 +752,10 @@ export default function AssignAgentScreen({ navigation, onBack }) {
     try {
       const res = await apiRequest(`/builder/assign-agent/agents/${agent.id}/hire`, { method: 'POST' });
       if (res.alreadyHired) {
-        const team = await apiRequest('/builder/assign-agent/agents');
+        const team = await apiRequest('/builder/assign-agent/agents?relationshipStatus=all');
         setAgents(team.agents || []);
         flash(`${agent.name} is already on your team`);
+        setAgentTeamFilter('active');
         setTab('agents');
       } else {
         flash(`Hire request sent to ${agent.name}`);
@@ -724,7 +787,7 @@ export default function AssignAgentScreen({ navigation, onBack }) {
 
   const metricData = [
     { label: 'Properties', val: properties.length },
-    { label: 'Agents', val: agents.length },
+    { label: 'Agents', val: activeAgents.length },
     { label: 'Assigned', val: assignedCount },
     { label: 'Vacant', val: vacantCount },
   ];
@@ -845,43 +908,79 @@ export default function AssignAgentScreen({ navigation, onBack }) {
     const pNum = propCount(item.id);
     const sc = specStyle(item.spec);
     const avSz = dim.agentAvatarSz;
+    const m = normalizeAgentPerformanceMetrics(item);
+    const isFormer = m.relationshipStatus === 'former';
 
     return (
       <AnimatedCard index={index} style={[ag.cardOuter, agentCols > 1 && { flex: 1 }]}>
-        <View style={[ag.card, isXs && { padding: 10, gap: 8 }]}>
-          <Image
-            source={{ uri: getImageUrl(item.avatar) || DEFAULT_PROFILE_IMAGE }}
-            style={{ width: avSz, height: avSz, borderRadius: avSz / 2, flexShrink: 0 }}
-          />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={ag.nameRow}>
-              <Text style={[ag.name, { fontSize: fs.agentName }]} numberOfLines={1}>{item.name}</Text>
-              <StarRow rating={item.rating} size={isXs ? 10 : 11} />
-            </View>
-            <View style={[ag.tagRow, isXs && { gap: 5 }]}>
-              <View style={[ag.specTag, { backgroundColor: sc.bg }]}>
-                <Text style={[ag.specTxt, { color: sc.text, fontSize: isXs ? 9 : 11 }]}>{item.spec}</Text>
+        <TouchableOpacity
+          style={[ag.card, isXs && { padding: 10 }]}
+          activeOpacity={0.82}
+          onPress={() => setSelectedAgent(item)}
+        >
+          <View style={[ag.topRow, isXs && { gap: 8 }]}>
+            <Image
+              source={{ uri: getImageUrl(item.avatar) || DEFAULT_PROFILE_IMAGE }}
+              style={{ width: avSz, height: avSz, borderRadius: avSz / 2, flexShrink: 0 }}
+            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={ag.nameRow}>
+                <Text style={[ag.name, { fontSize: fs.agentName }]} numberOfLines={1}>{item.name}</Text>
+                <StarRow rating={item.rating} size={isXs ? 10 : 11} />
               </View>
-              <Text style={[ag.cityTxt, { fontSize: isXs ? 10 : 12 }]} numberOfLines={1}>{item.city}</Text>
+              <View style={[ag.tagRow, isXs && { gap: 5 }]}>
+                <View style={[ag.specTag, { backgroundColor: sc.bg }]}>
+                  <Text style={[ag.specTxt, { color: sc.text, fontSize: isXs ? 9 : 11 }]}>{item.spec}</Text>
+                </View>
+                {isFormer && (
+                  <View style={ag.formerPill}>
+                    <Text style={ag.formerPillTxt}>Former</Text>
+                  </View>
+                )}
+                <Text style={[ag.cityTxt, { fontSize: isXs ? 10 : 12 }]} numberOfLines={1}>{item.city}</Text>
+              </View>
+              <View style={ag.statsRow}>
+                <Text style={[ag.statTxt, { fontSize: fs.agentSub }]}>{item.exp} yrs exp</Text>
+                {!isXs && !!item.phone && (
+                  <>
+                    <View style={ag.sep} />
+                    <Text style={[ag.statTxt, { fontSize: fs.agentSub }]} numberOfLines={1}>{item.phone}</Text>
+                  </>
+                )}
+              </View>
             </View>
-            <View style={ag.statsRow}>
-              <Text style={[ag.statTxt, { fontSize: fs.agentSub }]}>{item.exp} yrs exp</Text>
-              <View style={ag.sep} />
-              <Text style={[ag.statTxt, { fontSize: fs.agentSub }]}>{item.deals} deals</Text>
-              {!isXs && (
-                <>
-                  <View style={ag.sep} />
-                  <Text style={[ag.statTxt, { fontSize: fs.agentSub }]} numberOfLines={1}>{item.phone}</Text>
-                </>
+            <View style={{ alignItems: 'flex-end', gap: 6, flexShrink: 0 }}>
+              {pNum > 0 && (
+                <View style={[ag.badge, isXs && { paddingHorizontal: 6, paddingVertical: 3 }]}>
+                  <Text style={[ag.badgeTxt, { fontSize: isXs ? 9 : 11 }]}>{pNum}P</Text>
+                </View>
               )}
+              <ChevronRight color={P.z400} size={16} />
             </View>
           </View>
-          {pNum > 0 && (
-            <View style={[ag.badge, isXs && { paddingHorizontal: 6, paddingVertical: 3 }]}>
-              <Text style={[ag.badgeTxt, { fontSize: isXs ? 9 : 11 }]}>{pNum}P</Text>
+
+          <View style={ag.perfStrip}>
+            <View style={ag.perfCell}>
+              <Text style={ag.perfVal}>{m.totalDeals}</Text>
+              <Text style={ag.perfLbl}>Deals</Text>
             </View>
-          )}
-        </View>
+            <View style={ag.perfDivider} />
+            <View style={ag.perfCell}>
+              <Text style={[ag.perfVal, { color: '#1D4ED8' }]}>{m.soldDeals}</Text>
+              <Text style={ag.perfLbl}>Sold</Text>
+            </View>
+            <View style={ag.perfDivider} />
+            <View style={ag.perfCell}>
+              <Text style={[ag.perfVal, { color: '#B45309' }]}>{m.rentedDeals}</Text>
+              <Text style={ag.perfLbl}>Rented</Text>
+            </View>
+            <View style={ag.perfDivider} />
+            <View style={ag.perfCell}>
+              <Text style={[ag.perfVal, { color: P.e700 }]}>{m.assignedListings}</Text>
+              <Text style={ag.perfLbl}>Listings</Text>
+            </View>
+          </View>
+        </TouchableOpacity>
       </AnimatedCard>
     );
   }, [propCount, dim, fs, isXs, agentCols]);
@@ -1141,12 +1240,26 @@ export default function AssignAgentScreen({ navigation, onBack }) {
             columnWrapperStyle={propCols > 1 ? { gap: 12 } : undefined}
             contentContainerStyle={[s.list, { paddingHorizontal: hp }]}
             showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[P.e700]} tintColor={P.e700} />
+            }
             ListEmptyComponent={
-              <View style={s.empty}>
-                <Building2 color={P.z300} size={isXs ? 32 : 40} strokeWidth={1.5} />
-                <Text style={[s.emptyH, { fontSize: isXs ? 13 : 15 }]}>No properties found</Text>
-                <Text style={[s.emptySub, { fontSize: isXs ? 12 : 13 }]}>Try a different search or filter</Text>
-              </View>
+              loadError ? (
+                <View style={s.empty}>
+                  <AlertCircle color={P.red} size={isXs ? 32 : 40} strokeWidth={1.5} />
+                  <Text style={[s.emptyH, { fontSize: isXs ? 13 : 15, color: P.red }]}>Could not load data</Text>
+                  <Text style={[s.emptySub, { fontSize: isXs ? 12 : 13 }]}>{loadError}</Text>
+                  <AnimatedPressable style={s.emptyHireBtn} onPress={() => loadData()} scaleDown={0.95}>
+                    <Text style={[s.emptyHireTxt, { fontSize: isXs ? 13 : 14 }]}>Retry</Text>
+                  </AnimatedPressable>
+                </View>
+              ) : (
+                <View style={s.empty}>
+                  <Building2 color={P.z300} size={isXs ? 32 : 40} strokeWidth={1.5} />
+                  <Text style={[s.emptyH, { fontSize: isXs ? 13 : 15 }]}>No properties found</Text>
+                  <Text style={[s.emptySub, { fontSize: isXs ? 12 : 13 }]}>Try a different search or filter</Text>
+                </View>
+              )
             }
           />
         </TabContent>
@@ -1174,6 +1287,28 @@ export default function AssignAgentScreen({ navigation, onBack }) {
               <UserPlus color={P.white} size={isTablet ? 19 : 16} strokeWidth={2.5} />
             </AnimatedPressable>
           </View>
+          {formerAgents.length > 0 && (
+            <View style={[ag.filterRow, { paddingHorizontal: hp }]}>
+              <TouchableOpacity
+                style={[ag.filterChip, agentTeamFilter === 'active' && ag.filterChipActive]}
+                onPress={() => setAgentTeamFilter('active')}
+                activeOpacity={0.8}
+              >
+                <Text style={[ag.filterChipTxt, agentTeamFilter === 'active' && ag.filterChipTxtActive]}>
+                  {`Active (${activeAgents.length})`}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[ag.filterChip, agentTeamFilter === 'former' && ag.filterChipActive]}
+                onPress={() => setAgentTeamFilter('former')}
+                activeOpacity={0.8}
+              >
+                <Text style={[ag.filterChipTxt, agentTeamFilter === 'former' && ag.filterChipTxtActive]}>
+                  {`Former (${formerAgents.length})`}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
           <FlatList
             data={filteredAgents}
             keyExtractor={i => i.id}
@@ -1183,15 +1318,35 @@ export default function AssignAgentScreen({ navigation, onBack }) {
             columnWrapperStyle={agentCols > 1 ? { gap: 12 } : undefined}
             contentContainerStyle={[s.list, { paddingHorizontal: hp }]}
             showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[P.e700]} tintColor={P.e700} />
+            }
             ListEmptyComponent={
-              <View style={s.empty}>
-                <Users color={P.z300} size={isXs ? 32 : 40} strokeWidth={1.5} />
-                <Text style={[s.emptyH, { fontSize: isXs ? 13 : 15 }]}>No agents on your team</Text>
-                <Text style={[s.emptySub, { fontSize: isXs ? 12 : 13 }]}>Hire your first agent to get started</Text>
-                <AnimatedPressable style={s.emptyHireBtn} onPress={openHireModal} scaleDown={0.95}>
-                  <Text style={[s.emptyHireTxt, { fontSize: isXs ? 13 : 14 }]}>Hire Agent</Text>
-                </AnimatedPressable>
-              </View>
+              loadError ? (
+                <View style={s.empty}>
+                  <AlertCircle color={P.red} size={isXs ? 32 : 40} strokeWidth={1.5} />
+                  <Text style={[s.emptyH, { fontSize: isXs ? 13 : 15, color: P.red }]}>Could not load agents</Text>
+                  <Text style={[s.emptySub, { fontSize: isXs ? 12 : 13 }]}>{loadError}</Text>
+                  <AnimatedPressable style={s.emptyHireBtn} onPress={() => loadData()} scaleDown={0.95}>
+                    <Text style={[s.emptyHireTxt, { fontSize: isXs ? 13 : 14 }]}>Retry</Text>
+                  </AnimatedPressable>
+                </View>
+              ) : agentTeamFilter === 'former' ? (
+                <View style={s.empty}>
+                  <Users color={P.z300} size={isXs ? 32 : 40} strokeWidth={1.5} />
+                  <Text style={[s.emptyH, { fontSize: isXs ? 13 : 15 }]}>No former agents</Text>
+                  <Text style={[s.emptySub, { fontSize: isXs ? 12 : 13 }]}>Removed team members and their history will appear here</Text>
+                </View>
+              ) : (
+                <View style={s.empty}>
+                  <Users color={P.z300} size={isXs ? 32 : 40} strokeWidth={1.5} />
+                  <Text style={[s.emptyH, { fontSize: isXs ? 13 : 15 }]}>No agents on your team</Text>
+                  <Text style={[s.emptySub, { fontSize: isXs ? 12 : 13 }]}>Hire your first agent to get started</Text>
+                  <AnimatedPressable style={s.emptyHireBtn} onPress={openHireModal} scaleDown={0.95}>
+                    <Text style={[s.emptyHireTxt, { fontSize: isXs ? 13 : 14 }]}>Hire Agent</Text>
+                  </AnimatedPressable>
+                </View>
+              )
             }
           />
         </TabContent>
@@ -1364,6 +1519,19 @@ export default function AssignAgentScreen({ navigation, onBack }) {
           </View>
         </View>
       </Modal>
+      <BuilderAgentProfileSheet
+        visible={!!selectedAgent}
+        agent={selectedAgent}
+        onClose={() => setSelectedAgent(null)}
+        onViewListings={(normalizedAgent) => {
+          setSelectedAgent(null);
+          navigation?.navigate?.('builderAgentListings', { agent: normalizedAgent });
+        }}
+        onAgentRemoved={() => {
+          setSelectedAgent(null);
+          loadData({ silent: true });
+        }}
+      />
     </View>
   );
 }
@@ -1416,10 +1584,10 @@ const ag = StyleSheet.create({
   cardOuter: { marginBottom: 10 },
   card: {
     backgroundColor: P.white, borderRadius: 12, padding: 13,
-    flexDirection: 'row', gap: 11, alignItems: 'center',
     borderWidth: 1, borderColor: P.z200,
     shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 6, elevation: 2,
   },
+  topRow: { flexDirection: 'row', gap: 11, alignItems: 'center' },
   badge: { backgroundColor: P.e100, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, flexShrink: 0 },
   badgeTxt: { fontWeight: '700', color: P.e700 },
   nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
@@ -1427,10 +1595,25 @@ const ag = StyleSheet.create({
   tagRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 5, flexWrap: 'wrap' },
   specTag: { paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 },
   specTxt: { fontWeight: '600' },
+  formerPill: { backgroundColor: '#F1F5F9', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6 },
+  formerPillTxt: { fontSize: 10, fontWeight: '700', color: '#475569' },
   cityTxt: { color: P.z400, flexShrink: 1 },
   statsRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
   statTxt: { color: P.z500 },
   sep: { width: 1, height: 10, backgroundColor: P.z200, marginHorizontal: 7 },
+  perfStrip: {
+    flexDirection: 'row', alignItems: 'center', marginTop: 11, paddingTop: 10,
+    borderTopWidth: 1, borderTopColor: P.z100,
+  },
+  perfCell: { flex: 1, alignItems: 'center' },
+  perfVal: { fontSize: 15, fontWeight: '800', color: P.z900 },
+  perfLbl: { fontSize: 10, fontWeight: '600', color: P.z500, marginTop: 1, textTransform: 'uppercase', letterSpacing: 0.3 },
+  perfDivider: { width: 1, height: 22, backgroundColor: P.z100 },
+  filterRow: { flexDirection: 'row', gap: 8, paddingTop: 10, paddingBottom: 4 },
+  filterChip: { paddingHorizontal: 13, paddingVertical: 6, borderRadius: 18, backgroundColor: P.z100 },
+  filterChipActive: { backgroundColor: P.e800 },
+  filterChipTxt: { fontSize: 12, fontWeight: '600', color: P.z600 },
+  filterChipTxtActive: { color: P.white },
 });
 
 /* ═══════════════════════════════════════════════

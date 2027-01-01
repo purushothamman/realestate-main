@@ -31,8 +31,19 @@ import {
   ExternalLink,
   Flag,
   MessageSquare,
+  Users,
+  User,
+  X,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl, DEFAULT_PROPERTY_IMAGE } from '../../../utils/api';
+import {
+  normalizeActorRole,
+  canConfirmDealClosure,
+  buildCloseDealPayload,
+  fetchEligibleAgentsForProperty,
+} from '../utils/dealAttributionUtils';
 
 // ─── Formatting & Context Helpers ─────────────────────────────────────────────
 
@@ -256,6 +267,18 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
   const [propertyImgError, setPropertyImgError] = useState(false);
   const [avatarCacheBust, setAvatarCacheBust] = useState(() => Date.now());
 
+  // Close-deal attribution modal state
+  const [closeDealModalVisible, setCloseDealModalVisible] = useState(false);
+  const [selectedAttributionRole, setSelectedAttributionRole] = useState(null);
+  const [selectedAgentId, setSelectedAgentId] = useState(null);
+  const [eligibleAgents, setEligibleAgents] = useState([]);
+  const [loadingEligibleAgents, setLoadingEligibleAgents] = useState(false);
+  const [eligibleAgentsLoaded, setEligibleAgentsLoaded] = useState(false);
+  const [eligibleAgentsError, setEligibleAgentsError] = useState('');
+  const [isClosingDeal, setIsClosingDeal] = useState(false);
+  const [closeDealError, setCloseDealError] = useState('');
+  const closingDealLockRef = useRef(false);
+
   useEffect(() => {
     setAvatarCacheBust(Date.now());
   }, [chatId]);
@@ -385,29 +408,167 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
     }
   };
 
-  const handleCloseDeal = async () => {
+  const loadEligibleAgentsForModal = useCallback(async (propId) => {
+    if (!propId) {
+      setEligibleAgents([]);
+      setEligibleAgentsLoaded(true);
+      setEligibleAgentsError('');
+      return;
+    }
+    setLoadingEligibleAgents(true);
+    setEligibleAgentsError('');
     try {
-      const effectiveInquiryId = inquiryId || chatContext?.inquiry_id;
-      if (!effectiveInquiryId) {
-        Alert.alert('Error', 'Inquiry information missing');
+      const token = await AsyncStorage.getItem('authToken');
+      const list = await fetchEligibleAgentsForProperty({
+        apiBaseUrl: API_BASE_URL,
+        token,
+        propertyId: propId,
+      });
+      setEligibleAgents(list);
+      setEligibleAgentsLoaded(true);
+    } catch (err) {
+      setEligibleAgents([]);
+      setEligibleAgentsLoaded(false);
+      setEligibleAgentsError(err.message || 'Unable to load eligible agents');
+    } finally {
+      setLoadingEligibleAgents(false);
+    }
+  }, []);
+
+  const handleCloseDeal = () => {
+    if (isClosingDeal || closingDealLockRef.current) return;
+
+    const effectiveInquiryId = inquiryId || chatContext?.inquiry_id;
+    if (!effectiveInquiryId) {
+      Alert.alert('Error', 'Inquiry information missing');
+      return;
+    }
+
+    const currentActorId = user?.id || propUser?.id;
+    const currentActorRole = normalizeActorRole(user?.role || propUser?.role);
+
+    setCloseDealError('');
+
+    if (currentActorRole === 'agent') {
+      // Agent closing their own inquiry: locked to explicit self-attribution
+      setSelectedAttributionRole('agent');
+      setSelectedAgentId(currentActorId ? Number(currentActorId) : null);
+      setCloseDealModalVisible(true);
+      return;
+    }
+
+    if (currentActorRole === 'builder') {
+      // Builder must explicitly select Builder or Agent (never silently defaulted)
+      setSelectedAttributionRole(null);
+      setSelectedAgentId(null);
+      setEligibleAgents([]);
+      setEligibleAgentsLoaded(false);
+      setEligibleAgentsError('');
+      setCloseDealModalVisible(true);
+      if (chatContext?.property_id) {
+        loadEligibleAgentsForModal(chatContext.property_id);
+      } else {
+        setEligibleAgentsLoaded(true);
+      }
+      return;
+    }
+
+    Alert.alert('Error', 'Only builders and agents can close deals');
+  };
+
+  const handleCancelCloseDeal = () => {
+    if (isClosingDeal || closingDealLockRef.current) return;
+    setCloseDealModalVisible(false);
+    setCloseDealError('');
+    setSelectedAttributionRole(null);
+    setSelectedAgentId(null);
+  };
+
+  const handleSelectAttributionRole = (role) => {
+    if (isClosingDeal) return;
+    setCloseDealError('');
+    setSelectedAttributionRole(role);
+    if (role === 'builder') {
+      setSelectedAgentId(null);
+    } else if (role === 'agent' && !eligibleAgentsLoaded && !loadingEligibleAgents && chatContext?.property_id) {
+      loadEligibleAgentsForModal(chatContext.property_id);
+    }
+  };
+
+  const handleConfirmCloseDeal = async () => {
+    if (isClosingDeal || closingDealLockRef.current) return;
+
+    const effectiveInquiryId = inquiryId || chatContext?.inquiry_id;
+    if (!effectiveInquiryId) {
+      setCloseDealError('Inquiry information missing');
+      return;
+    }
+
+    const currentActorId = user?.id || propUser?.id;
+    const currentActorRole = normalizeActorRole(user?.role || propUser?.role);
+
+    let payload;
+    try {
+      payload = buildCloseDealPayload({
+        actorRole: currentActorRole,
+        actorUserId: currentActorId,
+        selectedAttributionRole,
+        selectedAgentId,
+      });
+    } catch (validationErr) {
+      setCloseDealError(validationErr.message || 'Please complete deal attribution');
+      return;
+    }
+
+    closingDealLockRef.current = true;
+    setIsClosingDeal(true);
+    setCloseDealError('');
+
+    try {
+      const token = await AsyncStorage.getItem('authToken');
+      if (!token) {
+        setCloseDealError('Authentication required. Please log in again.');
         return;
       }
 
-      const token = await AsyncStorage.getItem('authToken');
       const response = await fetch(`${API_BASE_URL}/inquiries/${effectiveInquiryId}/close-deal`, {
         method: 'PUT',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
       });
-      const data = await response.json();
+
+      const data = await response.json().catch(() => ({}));
+
       if (response.ok && data.success) {
-        Alert.alert('Success', 'Deal closed successfully!');
-        fetchMessages();
+        setCloseDealModalVisible(false);
+        setSelectedAttributionRole(null);
+        setSelectedAgentId(null);
+        setChatContext((prev) =>
+          prev
+            ? {
+                ...prev,
+                inquiry_status: 'deal_closed',
+                property_status: data.status || prev.property_status,
+              }
+            : prev
+        );
+        await fetchMessages();
+        Alert.alert('Success', data.message || 'Deal closed successfully!');
       } else {
-        Alert.alert('Error', data.message || 'Failed to close deal');
+        if (response.status === 409 && data?.code === 'DEAL_ALREADY_CLOSED') {
+          await fetchMessages();
+        }
+        setCloseDealError(data.message || 'Failed to close deal');
       }
     } catch (error) {
       console.error('Close deal error:', error);
-      Alert.alert('Error', 'Failed to connect to server');
+      setCloseDealError('Failed to connect to server. Please try again.');
+    } finally {
+      closingDealLockRef.current = false;
+      setIsClosingDeal(false);
     }
   };
 
@@ -492,8 +653,20 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
 
   // Determine other participant display info
   const myId = user?.id || propUser?.id;
-  const isResponsibleParty =
-    user?.role === 'builder' || user?.role === 'developer' || user?.role === 'agent';
+  const normalizedActorRole = normalizeActorRole(user?.role || propUser?.role);
+  const isBuilderActor = normalizedActorRole === 'builder';
+  const isAgentActor = normalizedActorRole === 'agent';
+  const isResponsibleParty = isBuilderActor || isAgentActor;
+  const dealOutcomeLabel =
+    chatContext?.property_listing_type === 'rent' ? 'Mark as Rented' : 'Mark as Sold';
+  const canConfirmCloseDeal = canConfirmDealClosure({
+    actorRole: normalizedActorRole,
+    actorUserId: myId,
+    selectedAttributionRole,
+    selectedAgentId,
+    eligibleAgents,
+    isSubmitting: isClosingDeal,
+  });
 
   const fallbackParticipant = useMemo(() => {
     const found = messages.find((m) => myId && String(m.sender_id) !== String(myId));
@@ -581,8 +754,9 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
             ) : (
               showCloseDeal && (
                 <TouchableOpacity
-                  style={styles.closeDealButton}
+                  style={[styles.closeDealButton, isClosingDeal && styles.closeDealButtonDisabled]}
                   onPress={handleCloseDeal}
+                  disabled={isClosingDeal}
                   activeOpacity={0.85}
                 >
                   <Text style={styles.closeDealText}>Close Deal</Text>
@@ -811,6 +985,335 @@ export default function ChatScreen({ navigation, onBack, route, user: propUser }
           </View>
         </Pressable>
       </Modal>
+
+      {/* Close Deal & Explicit Attribution Modal */}
+      <Modal
+        visible={closeDealModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={handleCancelCloseDeal}
+      >
+        <View style={styles.attrBackdrop}>
+          <View
+            style={[
+              styles.attrSheet,
+              { paddingBottom: Math.max(insets.bottom, 18) },
+            ]}
+          >
+            {/* Modal Header */}
+            <View style={styles.attrHeader}>
+              <View style={{ flex: 1, marginRight: 10 }}>
+                <Text style={styles.attrTitle}>Close Deal</Text>
+                <Text style={styles.attrSubtitle} numberOfLines={1}>
+                  {chatContext?.property_title || 'Property'} · {dealOutcomeLabel}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.attrCloseIconBtn}
+                onPress={handleCancelCloseDeal}
+                disabled={isClosingDeal}
+                accessibilityLabel="Cancel deal closure"
+              >
+                <X size={18} color="#475569" strokeWidth={2.3} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.attrBodyScroll}
+              contentContainerStyle={styles.attrBodyContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {isBuilderActor ? (
+                <>
+                  <Text style={styles.attrSectionLabel}>
+                    Who closed this deal? <Text style={styles.attrRequiredStar}>*</Text>
+                  </Text>
+                  <Text style={styles.attrHelperText}>
+                    Choose explicit attribution before closing. Deals are never automatically credited.
+                  </Text>
+
+                  {/* Role Choice Cards */}
+                  <View style={styles.attrRoleList}>
+                    <TouchableOpacity
+                      style={[
+                        styles.attrRoleCard,
+                        selectedAttributionRole === 'builder' && styles.attrRoleCardActive,
+                      ]}
+                      onPress={() => handleSelectAttributionRole('builder')}
+                      disabled={isClosingDeal}
+                      activeOpacity={0.8}
+                    >
+                      <View
+                        style={[
+                          styles.attrRoleIconWrap,
+                          selectedAttributionRole === 'builder' && styles.attrRoleIconWrapActive,
+                        ]}
+                      >
+                        <Building2
+                          size={19}
+                          color={selectedAttributionRole === 'builder' ? '#1D4ED8' : '#475569'}
+                          strokeWidth={2.2}
+                        />
+                      </View>
+                      <View style={styles.attrRoleTextWrap}>
+                        <Text
+                          style={[
+                            styles.attrRoleTitle,
+                            selectedAttributionRole === 'builder' && styles.attrRoleTitleActive,
+                          ]}
+                        >
+                          Builder
+                        </Text>
+                        <Text style={styles.attrRoleDesc}>
+                          Closed directly by you. No agent deal count is incremented.
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.attrRadioOuter,
+                          selectedAttributionRole === 'builder' && styles.attrRadioOuterActive,
+                        ]}
+                      >
+                        {selectedAttributionRole === 'builder' && (
+                          <View style={styles.attrRadioInner} />
+                        )}
+                      </View>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.attrRoleCard,
+                        selectedAttributionRole === 'agent' && styles.attrRoleCardActive,
+                      ]}
+                      onPress={() => handleSelectAttributionRole('agent')}
+                      disabled={isClosingDeal}
+                      activeOpacity={0.8}
+                    >
+                      <View
+                        style={[
+                          styles.attrRoleIconWrap,
+                          selectedAttributionRole === 'agent' && styles.attrRoleIconWrapActive,
+                        ]}
+                      >
+                        <Users
+                          size={19}
+                          color={selectedAttributionRole === 'agent' ? '#1D4ED8' : '#475569'}
+                          strokeWidth={2.2}
+                        />
+                      </View>
+                      <View style={styles.attrRoleTextWrap}>
+                        <Text
+                          style={[
+                            styles.attrRoleTitle,
+                            selectedAttributionRole === 'agent' && styles.attrRoleTitleActive,
+                          ]}
+                        >
+                          Agent
+                        </Text>
+                        <Text style={styles.attrRoleDesc}>
+                          Credit an eligible agent assigned to this property.
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.attrRadioOuter,
+                          selectedAttributionRole === 'agent' && styles.attrRadioOuterActive,
+                        ]}
+                      >
+                        {selectedAttributionRole === 'agent' && (
+                          <View style={styles.attrRadioInner} />
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Eligible Agent Picker */}
+                  {selectedAttributionRole === 'agent' && (
+                    <View style={styles.attrAgentSection}>
+                      <Text style={styles.attrSectionLabel}>
+                        Select Eligible Agent <Text style={styles.attrRequiredStar}>*</Text>
+                      </Text>
+
+                      {loadingEligibleAgents ? (
+                        <View style={styles.attrStateBox}>
+                          <ActivityIndicator size="small" color="#2563EB" />
+                          <Text style={styles.attrStateText}>
+                            Loading eligible agents for this property...
+                          </Text>
+                        </View>
+                      ) : eligibleAgentsError ? (
+                        <View style={styles.attrStateBox}>
+                          <AlertCircle size={20} color="#DC2626" strokeWidth={2} />
+                          <Text style={styles.attrErrorBoxText}>{eligibleAgentsError}</Text>
+                          <TouchableOpacity
+                            style={styles.attrRetryBtn}
+                            onPress={() => loadEligibleAgentsForModal(chatContext?.property_id)}
+                            disabled={isClosingDeal}
+                          >
+                            <RefreshCw size={13} color="#1D4ED8" strokeWidth={2.3} />
+                            <Text style={styles.attrRetryBtnText}>Retry</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : eligibleAgents.length === 0 ? (
+                        <View style={styles.attrStateBox}>
+                          <Users size={22} color="#94A3B8" strokeWidth={1.8} />
+                          <Text style={styles.attrEmptyTitle}>
+                            No eligible agents for this property
+                          </Text>
+                          <Text style={styles.attrStateText}>
+                            Only agents with a valid assignment on this property can be credited. Select Builder to close directly, or assign an agent first.
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={styles.attrAgentList}>
+                          {eligibleAgents.map((ag) => {
+                            const isSelected = Number(selectedAgentId) === Number(ag.id);
+                            const avatarUri = ag.profileImage ? getImageUrl(ag.profileImage) : null;
+                            const initial = String(ag.name || 'A').trim().charAt(0).toUpperCase() || 'A';
+                            const subLine = [ag.professionalTitle, ag.agencyName]
+                              .filter(Boolean)
+                              .join(' · ');
+
+                            return (
+                              <TouchableOpacity
+                                key={String(ag.id)}
+                                style={[
+                                  styles.attrAgentRow,
+                                  isSelected && styles.attrAgentRowSelected,
+                                ]}
+                                onPress={() => {
+                                  if (!isClosingDeal) {
+                                    setSelectedAgentId(Number(ag.id));
+                                    setCloseDealError('');
+                                  }
+                                }}
+                                disabled={isClosingDeal}
+                                activeOpacity={0.8}
+                              >
+                                {avatarUri ? (
+                                  <Image source={{ uri: avatarUri }} style={styles.attrAgentAvatar} />
+                                ) : (
+                                  <View style={styles.attrAgentAvatarFallback}>
+                                    <Text style={styles.attrAgentAvatarInitial}>{initial}</Text>
+                                  </View>
+                                )}
+
+                                <View style={styles.attrAgentInfo}>
+                                  <Text style={styles.attrAgentName} numberOfLines={1}>
+                                    {ag.name}
+                                  </Text>
+                                  {!!subLine && (
+                                    <Text style={styles.attrAgentSub} numberOfLines={1}>
+                                      {subLine}
+                                    </Text>
+                                  )}
+                                  <View style={styles.attrBadgeRow}>
+                                    <View
+                                      style={[
+                                        styles.attrAssignBadge,
+                                        ag.isCurrentlyAssigned
+                                          ? styles.attrAssignBadgeActive
+                                          : styles.attrAssignBadgeHist,
+                                      ]}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.attrAssignBadgeText,
+                                          ag.isCurrentlyAssigned
+                                            ? styles.attrAssignBadgeTextActive
+                                            : styles.attrAssignBadgeTextHist,
+                                        ]}
+                                      >
+                                        {ag.isCurrentlyAssigned
+                                          ? 'Currently Assigned'
+                                          : 'Historical Assignment'}
+                                      </Text>
+                                    </View>
+                                    {ag.assignmentOrigin === 'agent_submission_approved' && (
+                                      <View style={styles.attrOriginBadge}>
+                                        <Text style={styles.attrOriginBadgeText}>
+                                          Agent Submitted
+                                        </Text>
+                                      </View>
+                                    )}
+                                  </View>
+                                </View>
+
+                                <View
+                                  style={[
+                                    styles.attrRadioOuter,
+                                    isSelected && styles.attrRadioOuterActive,
+                                  ]}
+                                >
+                                  {isSelected && <View style={styles.attrRadioInner} />}
+                                </View>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      )}
+                    </View>
+                  )}
+                </>
+              ) : (
+                /* Agent Self-Attribution Confirmation */
+                <View style={styles.attrAgentSelfCard}>
+                  <View style={styles.attrRoleIconWrapActive}>
+                    <User size={20} color="#1D4ED8" strokeWidth={2.2} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.attrRoleTitle}>
+                      Confirm Deal Closure ({user?.name || 'Your Account'})
+                    </Text>
+                    <Text style={styles.attrRoleDesc}>
+                      This inquiry deal will be closed, the property will be updated ({dealOutcomeLabel.toLowerCase()}), and the deal will be explicitly attributed to your agent account.
+                    </Text>
+                  </View>
+                </View>
+              )}
+
+              {!!closeDealError && (
+                <View style={styles.attrErrorBanner}>
+                  <AlertCircle size={16} color="#B91C1C" strokeWidth={2.2} />
+                  <Text style={styles.attrErrorBannerText}>{closeDealError}</Text>
+                </View>
+              )}
+            </ScrollView>
+
+            {/* Footer Actions */}
+            <View style={styles.attrFooter}>
+              <TouchableOpacity
+                style={[styles.attrCancelBtn, isClosingDeal && styles.attrBtnDisabled]}
+                onPress={handleCancelCloseDeal}
+                disabled={isClosingDeal}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.attrCancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.attrConfirmBtn,
+                  !canConfirmCloseDeal && styles.attrConfirmBtnDisabled,
+                ]}
+                onPress={handleConfirmCloseDeal}
+                disabled={!canConfirmCloseDeal}
+                activeOpacity={0.85}
+              >
+                {isClosingDeal ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Check size={16} color="#FFFFFF" strokeWidth={2.6} />
+                    <Text style={styles.attrConfirmBtnText}>Confirm & Close Deal</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -897,6 +1400,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 16,
+  },
+  closeDealButtonDisabled: {
+    opacity: 0.65,
   },
   closeDealText: {
     color: '#FFFFFF',
@@ -1265,5 +1771,357 @@ const styles = StyleSheet.create({
   },
   menuItemDangerText: {
     color: '#DC2626',
+  },
+
+  // Close Deal & Attribution Modal
+  attrBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  attrSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    maxHeight: '84%',
+    paddingTop: 16,
+    paddingHorizontal: 18,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#0F172A',
+        shadowOffset: { width: 0, height: -4 },
+        shadowOpacity: 0.12,
+        shadowRadius: 14,
+      },
+      android: {
+        elevation: 12,
+      },
+    }),
+  },
+  attrHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  attrTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  attrSubtitle: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#64748B',
+    marginTop: 2,
+  },
+  attrCloseIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attrBodyScroll: {
+    flexShrink: 1,
+  },
+  attrBodyContent: {
+    paddingVertical: 14,
+  },
+  attrSectionLabel: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  attrRequiredStar: {
+    color: '#DC2626',
+  },
+  attrHelperText: {
+    fontSize: 12.5,
+    color: '#64748B',
+    marginTop: 3,
+    marginBottom: 12,
+    lineHeight: 18,
+  },
+  attrRoleList: {
+    gap: 10,
+  },
+  attrRoleCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 13,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#F8FAFC',
+  },
+  attrRoleCardActive: {
+    borderColor: '#2563EB',
+    backgroundColor: '#EFF6FF',
+  },
+  attrRoleIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attrRoleIconWrapActive: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#DBEAFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attrRoleTextWrap: {
+    flex: 1,
+  },
+  attrRoleTitle: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  attrRoleTitleActive: {
+    color: '#1E3A8A',
+  },
+  attrRoleDesc: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  attrRadioOuter: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attrRadioOuterActive: {
+    borderColor: '#2563EB',
+  },
+  attrRadioInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#2563EB',
+  },
+  attrAgentSection: {
+    marginTop: 16,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  attrStateBox: {
+    marginTop: 10,
+    padding: 18,
+    borderRadius: 14,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    gap: 8,
+  },
+  attrEmptyTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  attrStateText: {
+    fontSize: 12.5,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  attrErrorBoxText: {
+    fontSize: 12.5,
+    color: '#B91C1C',
+    textAlign: 'center',
+    fontWeight: '600',
+  },
+  attrRetryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  attrRetryBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+  attrAgentList: {
+    marginTop: 10,
+    gap: 8,
+  },
+  attrAgentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    padding: 11,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+  },
+  attrAgentRowSelected: {
+    borderColor: '#2563EB',
+    backgroundColor: '#EFF6FF',
+  },
+  attrAgentAvatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#E2E8F0',
+  },
+  attrAgentAvatarFallback: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attrAgentAvatarInitial: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  attrAgentInfo: {
+    flex: 1,
+  },
+  attrAgentName: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  attrAgentSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  attrBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 5,
+  },
+  attrAssignBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  attrAssignBadgeActive: {
+    backgroundColor: '#DCFCE7',
+  },
+  attrAssignBadgeHist: {
+    backgroundColor: '#F1F5F9',
+  },
+  attrAssignBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  attrAssignBadgeTextActive: {
+    color: '#15803D',
+  },
+  attrAssignBadgeTextHist: {
+    color: '#475569',
+  },
+  attrOriginBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: '#DBEAFE',
+  },
+  attrOriginBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+  attrAgentSelfCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  attrErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 14,
+    padding: 11,
+    borderRadius: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  attrErrorBannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#B91C1C',
+    lineHeight: 17,
+  },
+  attrFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  attrCancelBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  attrCancelBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  attrConfirmBtn: {
+    flex: 1.4,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: '#10B981',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  attrConfirmBtnDisabled: {
+    backgroundColor: '#94A3B8',
+  },
+  attrConfirmBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  attrBtnDisabled: {
+    opacity: 0.6,
   },
 });

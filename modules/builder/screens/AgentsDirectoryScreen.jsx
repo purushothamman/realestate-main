@@ -39,6 +39,8 @@ import {
 } from 'lucide-react-native';
 import { API_BASE_URL, getImageUrl } from '../../../utils/api';
 import { useNotifications } from '../../../context/NotificationsContext';
+import BuilderAgentProfileSheet from '../components/BuilderAgentProfileSheet';
+import { normalizeAgentPerformanceMetrics } from '../utils/agentPerformanceUtils';
 
 const THEME = {
   primary: '#2D6A4F',
@@ -59,10 +61,10 @@ const THEME = {
   redBg: '#FEE2E2',
 };
 
-const FILTERS = ['All', 'Available', 'Pending', 'Incoming', 'Appointed'];
+const FILTERS = ['All', 'Available', 'Pending', 'Incoming', 'Appointed', 'Former'];
 
 const getStatusConfig = (item) => {
-  if (item.isConnected || item.requestStatus === 'accepted') {
+  if (item.isConnected || item.relationshipStatus === 'active') {
     return {
       key: 'accepted',
       label: 'Appointed',
@@ -86,6 +88,15 @@ const getStatusConfig = (item) => {
       label: 'Invitation Pending',
       color: THEME.amber,
       bg: THEME.amberBg,
+      Icon: Clock,
+    };
+  }
+  if (item.isFormer || item.relationshipStatus === 'former') {
+    return {
+      key: 'former',
+      label: 'Former',
+      color: '#475569',
+      bg: '#F1F5F9',
       Icon: Clock,
     };
   }
@@ -288,6 +299,7 @@ export default function AgentsDirectoryScreen({ navigation, onBack }) {
       if (filter === 'Pending' && st !== 'pending') return false;
       if (filter === 'Incoming' && st !== 'incoming') return false;
       if (filter === 'Appointed' && st !== 'accepted') return false;
+      if (filter === 'Former' && st !== 'former') return false;
 
       if (!q) return true;
       return (
@@ -303,21 +315,25 @@ export default function AgentsDirectoryScreen({ navigation, onBack }) {
 
   const counts = useMemo(() => {
     let accepted = 0;
+    let former = 0;
     let pending = 0;
     let incoming = 0;
     agents.forEach((a) => {
       const k = getStatusConfig(a).key;
       if (k === 'accepted') accepted += 1;
+      else if (k === 'former') former += 1;
       else if (k === 'pending') pending += 1;
       else if (k === 'incoming') incoming += 1;
     });
-    return { total: agents.length, accepted, pending, incoming };
+    return { total: agents.length, accepted, former, pending, incoming };
   }, [agents]);
 
   const renderCard = ({ item }) => {
     const status = getStatusConfig(item);
     const SIcon = status.Icon;
     const isBusy = submittingId === String(item.id);
+    const isTeamAgent = status.key === 'accepted' || status.key === 'former';
+    const metrics = isTeamAgent ? normalizeAgentPerformanceMetrics(item) : null;
 
     return (
       <TouchableOpacity
@@ -357,13 +373,41 @@ export default function AgentsDirectoryScreen({ navigation, onBack }) {
         <View style={styles.statsRow}>
           <View style={styles.statBadge}>
             <Layers size={12} color={THEME.primaryDark} />
-            <Text style={styles.statBadgeTxt}>{item.totalListings || 0} Listings</Text>
+            <Text style={styles.statBadgeTxt}>
+              {isTeamAgent
+                ? `${metrics.assignedListings} Assigned`
+                : `${item.totalListings || 0} Listings`}
+            </Text>
           </View>
           <View style={[styles.statusPill, { backgroundColor: status.bg }]}>
             <SIcon size={12} color={status.color} strokeWidth={2.5} />
             <Text style={[styles.statusTxt, { color: status.color }]}>{status.label}</Text>
           </View>
         </View>
+
+        {isTeamAgent && metrics && (
+          <View style={styles.perfStrip}>
+            <View style={styles.perfCell}>
+              <Text style={styles.perfVal}>{metrics.totalDeals}</Text>
+              <Text style={styles.perfLbl}>Deals</Text>
+            </View>
+            <View style={styles.perfDivider} />
+            <View style={styles.perfCell}>
+              <Text style={[styles.perfVal, { color: '#1D4ED8' }]}>{metrics.soldDeals}</Text>
+              <Text style={styles.perfLbl}>Sold</Text>
+            </View>
+            <View style={styles.perfDivider} />
+            <View style={styles.perfCell}>
+              <Text style={[styles.perfVal, { color: '#B45309' }]}>{metrics.rentedDeals}</Text>
+              <Text style={styles.perfLbl}>Rented</Text>
+            </View>
+            <View style={styles.perfDivider} />
+            <View style={styles.perfCell}>
+              <Text style={[styles.perfVal, { color: THEME.primaryDark }]}>{metrics.assignedListings}</Text>
+              <Text style={styles.perfLbl}>Listings</Text>
+            </View>
+          </View>
+        )}
 
         <View style={styles.cardFooter}>
           {status.key === 'incoming' ? (
@@ -395,6 +439,27 @@ export default function AgentsDirectoryScreen({ navigation, onBack }) {
               <CheckCircle2 size={15} color={THEME.primaryDark} />
               <Text style={styles.outlineBtnTxt}>View Appointed Agent</Text>
             </TouchableOpacity>
+          ) : status.key === 'former' ? (
+            <View style={styles.incomingRow}>
+              <TouchableOpacity
+                style={[styles.outlineBtn, { flex: 1 }]}
+                onPress={() => setSelectedAgent(item)}
+              >
+                <Clock size={14} color={THEME.primaryDark} />
+                <Text style={styles.outlineBtnTxt}>View History</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.acceptBtn, isBusy && styles.disabledBtn]}
+                disabled={isBusy}
+                onPress={() => handleInviteAgent(item)}
+              >
+                {isBusy ? (
+                  <ActivityIndicator size="small" color="#FFF" />
+                ) : (
+                  <Text style={styles.acceptBtnTxt}>Reappoint</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           ) : status.key === 'pending' ? (
             <View style={styles.pendingBanner}>
               <Clock size={14} color={THEME.amber} />
@@ -525,13 +590,34 @@ export default function AgentsDirectoryScreen({ navigation, onBack }) {
         />
       )}
 
-      {/* Agent Profile Detail Modal */}
-      <Modal
-        visible={!!selectedAgent}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setSelectedAgent(null)}
-      >
+      {/* Builder-scoped Profile Sheet for Appointed & Former Agents */}
+      {(() => {
+        const selectedKey = selectedAgent ? getStatusConfig(selectedAgent).key : null;
+        const isTeamSelected = selectedKey === 'accepted' || selectedKey === 'former';
+        return (
+          <>
+            <BuilderAgentProfileSheet
+              visible={!!selectedAgent && isTeamSelected}
+              agent={isTeamSelected ? selectedAgent : null}
+              onClose={() => setSelectedAgent(null)}
+              onViewListings={(normalizedAgent) => {
+                setSelectedAgent(null);
+                navigation?.navigate?.('builderAgentListings', { agent: normalizedAgent });
+              }}
+              onAgentRemoved={() => {
+                setSelectedAgent(null);
+                fetchAgents({ silent: true });
+              }}
+              onReappoint={(ag) => handleInviteAgent(ag)}
+            />
+
+            {/* Agent Profile Detail Modal for non-appointed agents */}
+            <Modal
+              visible={!!selectedAgent && !isTeamSelected}
+              animationType="slide"
+              transparent
+              onRequestClose={() => setSelectedAgent(null)}
+            >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
@@ -680,6 +766,9 @@ export default function AgentsDirectoryScreen({ navigation, onBack }) {
           </View>
         </View>
       </Modal>
+          </>
+        );
+      })()}
     </View>
   );
 }
@@ -781,6 +870,18 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   statusTxt: { fontSize: 12, fontWeight: '700' },
+  perfStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  perfCell: { flex: 1, alignItems: 'center' },
+  perfVal: { fontSize: 15, fontWeight: '800', color: THEME.text },
+  perfLbl: { fontSize: 10, fontWeight: '600', color: THEME.textMuted, marginTop: 1, textTransform: 'uppercase', letterSpacing: 0.3 },
+  perfDivider: { width: 1, height: 22, backgroundColor: '#F3F4F6' },
   cardFooter: { marginTop: 12 },
   requestBtn: {
     flexDirection: 'row',
