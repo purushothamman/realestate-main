@@ -302,19 +302,6 @@ const SearchBar = ({ value, onChange, placeholder, style, height: h = 44, fontSi
           <View style={SB.clear}><X color={P.z500} size={11} strokeWidth={2.5} /></View>
         </TouchableOpacity>
       )}
-      <BuilderAgentProfileSheet
-        visible={!!selectedAgent}
-        agent={selectedAgent}
-        onClose={() => setSelectedAgent(null)}
-        onViewListings={(normalizedAgent) => {
-          setSelectedAgent(null);
-          navigation?.navigate?.('builderAgentListings', { agent: normalizedAgent });
-        }}
-        onAgentRemoved={() => {
-          setSelectedAgent(null);
-          loadData({ silent: true });
-        }}
-      />
     </View>
   );
 };
@@ -468,19 +455,6 @@ const FilterBar = React.memo(({ active, onSelect, properties, hp, showLabel, pil
           fontSize={fontSize}
         />
       ))}
-      <BuilderAgentProfileSheet
-        visible={!!selectedAgent}
-        agent={selectedAgent}
-        onClose={() => setSelectedAgent(null)}
-        onViewListings={(normalizedAgent) => {
-          setSelectedAgent(null);
-          navigation?.navigate?.('builderAgentListings', { agent: normalizedAgent });
-        }}
-        onAgentRemoved={() => {
-          setSelectedAgent(null);
-          loadData({ silent: true });
-        }}
-      />
     </View>
   );
 });
